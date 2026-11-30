@@ -2,6 +2,10 @@
 export type Me = { id: string; email: string; handle: string; display_name: string; avatar_url?: string | null; roles: string[]; is_idp?: boolean };
 
 const listeners = new Set<() => void>();
+// Local password login returns an access token. Keep it in memory (never localStorage)
+// and use it as a fallback for the session check immediately after sign-in, so a
+// slow/blocked session cookie cannot leave the UI stuck on the login screen.
+let accessToken: string | null = null;
 
 export function onSessionChange(listener: () => void) {
   listeners.add(listener);
@@ -14,8 +18,10 @@ function notifySessionChange() {
   listeners.forEach((listener) => listener());
 }
 
-/** Kept as a no-op helper for callers that previously stored tokens; the HttpOnly cookie is set by the server. */
-export function acceptSession(_body?: unknown) {
+/** Records the in-memory access token from a local sign-in, then refreshes the session state. */
+export function acceptSession(body?: unknown) {
+  const token = body && typeof body === "object" && "accessToken" in body ? (body as { accessToken?: unknown }).accessToken : null;
+  if (typeof token === "string" && token) accessToken = token;
   notifySessionChange();
 }
 
@@ -37,24 +43,38 @@ function readCookie(name: string): string | null {
 type Options = { body?: unknown; idempotencyKey?: string; anonymous?: boolean; signal?: AbortSignal };
 
 export async function api<T = any>(method: string, path: string, options: Options = {}): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (options.body !== undefined) headers["Content-Type"] = "application/json";
-  if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
-  if (!["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase())) {
-    const xsrf = readCookie("XSRF-TOKEN");
-    if (xsrf) headers["X-XSRF-TOKEN"] = xsrf;
+  const send = async (token: string | null) => {
+    const headers: Record<string, string> = {};
+    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
+    if (!["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase())) {
+      const xsrf = readCookie("XSRF-TOKEN");
+      if (xsrf) headers["X-XSRF-TOKEN"] = xsrf;
+    }
+    if (token) headers["Authorization"] = "Bearer " + token;
+    const response = await fetch(path, {
+      method,
+      credentials: "include",
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: options.signal,
+    });
+    const text = response.status === 204 ? "" : await response.text();
+    return { response, data: (text ? safeJson(text) : undefined) as T | undefined };
+  };
+
+  // Anonymous endpoints (login/register/password reset) must never inherit a stale token.
+  const tokenForAttempt = options.anonymous ? null : accessToken;
+  let result = await send(tokenForAttempt);
+  if (result.response.status === 401 && tokenForAttempt) {
+    // BearerFilter gives Authorization precedence over the HttpOnly session cookie, so an
+    // expired in-memory token can mask a valid cookie. Drop it and retry once with cookie only.
+    accessToken = null;
+    result = await send(null);
   }
-  const response = await fetch(path, {
-    method,
-    credentials: "include",
-    headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    signal: options.signal,
-  });
-  if (response.status === 204) return undefined as T;
-  const text = await response.text();
-  const data = text ? safeJson(text) : undefined;
+  const { response, data } = result;
   if (!response.ok) {
+    if (response.status === 401) accessToken = null;
     const message = (data && typeof data === "object" && "error" in data && String(data.error)) || statusText(response.status);
     throw new ApiError(response.status, message);
   }
@@ -155,9 +175,17 @@ export async function loginWithInfoM4th(): Promise<boolean> {
   });
 }
 
-/** Saves a protected file using the browser's HttpOnly session cookie. */
+/** Saves a protected file, using the same auth the API helper uses (in-memory token, then cookie). */
 export async function download(path: string, filename: string) {
-  const response = await fetch(path, { credentials: "include" });
+  let response = await fetch(path, {
+    credentials: "include",
+    headers: accessToken ? { Authorization: "Bearer " + accessToken } : {},
+  });
+  if (response.status === 401 && accessToken) {
+    // Same fallback as api(): an expired in-memory token must not hide a valid session cookie.
+    accessToken = null;
+    response = await fetch(path, { credentials: "include" });
+  }
   if (!response.ok) throw new ApiError(response.status, statusText(response.status));
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement("a");
@@ -188,6 +216,7 @@ export async function logout() {
   } catch {
     /* local state is cleared regardless */
   }
+  accessToken = null;
   notifySessionChange();
 }
 
