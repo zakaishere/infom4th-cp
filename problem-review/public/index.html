@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Problem review · InfoM4th</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">IM</span>
+      <span>InfoM4th <small>problem review</small></span>
+    </div>
+    <nav class="tabs" aria-label="Sections">
+      <button id="tab-review" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="review-view">Review</button>
+      <button id="tab-results" class="tab" type="button" role="tab" aria-selected="false" aria-controls="results-view">Everyone’s picks</button>
+    </nav>
+    <span id="storage-pill" class="pill" hidden></span>
+  </header>
+
+  <main class="page">
+    <section id="review-view" role="tabpanel" aria-labelledby="tab-review">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Shortlist</p>
+          <h1>Pick the problems to discuss</h1>
+          <p>Read statements, filter the set, and choose what the team talks about. No tests or solutions are shown here.</p>
+        </div>
+        <label class="field voter-field">
+          <span>Your name</span>
+          <input id="voter" type="text" maxlength="60" autocomplete="name" placeholder="e.g. Elham">
+        </label>
+      </div>
+
+      <div class="section-head collection-head">
+        <h2>Collections</h2>
+        <span id="collection-summary" class="muted small"></span>
+        <label class="field collection-field">
+          <span>Choose a set</span>
+          <select id="collection-select" aria-label="Collection"></select>
+        </label>
+      </div>
+      <p class="muted small note-line">Topics are keyword estimates to help you filter; difficulty is shown only where the source provided it.</p>
+
+      <div class="workspace">
+        <section class="card list-pane" aria-label="Problem list">
+          <div class="filters">
+            <label class="field">
+              <span>Search</span>
+              <input id="search" type="search" placeholder="Title, statement or tag">
+            </label>
+            <label class="field">
+              <span>Difficulty</span>
+              <select id="difficulty"><option value="">All</option></select>
+            </label>
+            <label class="field">
+              <span>Type</span>
+              <select id="type">
+                <option value="">All</option>
+                <option value="regular">Regular</option>
+                <option value="bonus">Bonus</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Topic (estimated)</span>
+              <select id="topic"><option value="">All</option></select>
+            </label>
+            <label class="field">
+              <span>Reading length</span>
+              <select id="length">
+                <option value="">All</option>
+                <option value="Short">Short</option>
+                <option value="Medium">Medium</option>
+                <option value="Long">Long</option>
+              </select>
+            </label>
+          </div>
+          <div class="list-meta">
+            <span id="result-count" role="status">Loading…</span>
+            <button id="clear-filters" class="ghost small" type="button">Clear filters</button>
+          </div>
+          <ul id="problem-list" class="problem-list" aria-label="Problems"></ul>
+        </section>
+
+        <article id="detail" class="card detail-pane" aria-label="Problem statement" aria-live="polite">
+          <p class="muted">Choose a problem to read its statement.</p>
+        </article>
+      </div>
+
+      <div class="save-bar">
+        <span id="pick-count" class="pick-count">No picks yet</span>
+        <button id="save" class="primary" type="button">Save my picks</button>
+        <span id="save-status" role="status"></span>
+      </div>
+    </section>
+
+    <section id="results-view" role="tabpanel" aria-labelledby="tab-results" hidden>
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Team choices</p>
+          <h1>Everyone’s picks</h1>
+          <p>See who picked each problem and what each teammate chose.</p>
+        </div>
+        <label class="field results-field">
+          <span>Collection</span>
+          <select id="results-collection"></select>
+        </label>
+      </div>
+
+      <div id="admin-gate" class="card gate" hidden>
+        <h2>Admin code</h2>
+        <p class="muted">This view is protected. Enter the code your organiser gave you.</p>
+        <form id="admin-form" class="row">
+          <input id="admin-code" type="password" autocomplete="off" placeholder="Admin code" aria-label="Admin code">
+          <button class="primary" type="submit">Unlock</button>
+        </form>
+        <p id="admin-error" class="error-text" role="alert" hidden></p>
+      </div>
+
+      <div id="results-content">
+        <p class="muted">Loading picks…</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

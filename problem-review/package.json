@@ -1,0 +1,14 @@
+{
+  "name": "infom4th-problem-review",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only problem shortlist with team picks",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test server.test.mjs"
+  },
+  "optionalDependencies": {
+    "pg": "^8.13.1"
+  }
+}
