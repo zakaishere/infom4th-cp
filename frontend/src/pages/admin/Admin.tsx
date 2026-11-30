@@ -3,6 +3,7 @@ import { AdminIcon, type AdminIconName } from "../../components/AdminIcons";
 import { FullscreenAlertBanner, useFullscreenAlerts } from "../../components/FullscreenLog";
 import { AdminMissionDetail, AdminMissionList } from "./AdminMissions";
 import Analytics from "./Analytics";
+import ArchivePicker from "./ArchivePicker";
 import Benchmark from "./Benchmark";
 import { ContestDetail, ContestList } from "./Contests";
 import ContestWizard from "./ContestWizard";
@@ -49,6 +50,7 @@ export default function Admin({ parts }: { parts: string[] }) {
         organizer && { key: "practice", label: "Practice & TDs", icon: "practice" },
         organizer && { key: "missions", label: "Missions", icon: "missions" },
         organizer && { key: "duel-problems", label: "Duel Pool", icon: "duels" },
+        superAdmin && { key: "archive-picker", label: "Archive picker", icon: "folder" },
       ],
     },
     {
@@ -80,6 +82,7 @@ export default function Admin({ parts }: { parts: string[] }) {
   else if (current === "missions" && organizer) page = <AdminMissionList />;
   else if (current === "duel-problems" && organizer && parts[1] === "import") page = <ProblemImport duel />;
   else if (current === "duel-problems" && organizer) page = <DuelProblems />;
+  else if (current === "archive-picker" && superAdmin) page = <ArchivePicker />;
   else if (current === "judging" && superAdmin) page = <JudgingSettings />;
   else if (current === "benchmark" && superAdmin) page = <Benchmark />;
   else if (current === "languages" && superAdmin) page = <Languages />;

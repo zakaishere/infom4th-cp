@@ -747,3 +747,295 @@ button.sselect-item.create {
   display: inline-flex;
   color: var(--primary);
 }
+
+/* ── Archive picker ───────────────────────────────────────────────────────────
+   Text-only catalog browser: filters on top, list beside a statement pane. */
+.archive-picker {
+  min-width: 0;
+}
+.archive-picker .page-head {
+  align-items: flex-start;
+}
+.archive-picker .page-head h1 {
+  margin-bottom: 0.3rem;
+}
+.archive-actions {
+  justify-content: flex-end;
+}
+.archive-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 34px;
+  padding: 0 0.7rem;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.archive-toolbar {
+  margin-bottom: 0.6rem;
+}
+.archive-toolbar > button[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 14%, var(--card));
+  color: var(--primary);
+}
+.archive-pills {
+  margin-bottom: 0.45rem;
+  overflow-x: auto;
+}
+.archive-pills button {
+  white-space: nowrap;
+}
+.archive-summary {
+  font-size: 0.8rem;
+  margin-bottom: 0.6rem;
+}
+.archive-split {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.85fr) minmax(0, 1.15fr);
+  gap: 0.9rem;
+  align-items: start;
+}
+.archive-list-card {
+  min-width: 0;
+}
+.archive-bulk {
+  justify-content: flex-start;
+  gap: 0.5rem;
+}
+.archive-bulk label {
+  display: inline-flex;
+  align-items: center;
+}
+.archive-bulk > span {
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin-right: auto;
+}
+.archive-bulk input:not([type="checkbox"]) {
+  width: 150px;
+  height: 30px;
+  padding: 0 0.5rem;
+  font-size: 0.8rem;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+}
+.archive-bulk select {
+  width: auto;
+  height: 30px;
+  padding: 0 0.4rem;
+  font-size: 0.8rem;
+  border-color: var(--line);
+}
+.archive-bulk button:last-child {
+  margin-left: auto;
+}
+.archive-list {
+  max-height: 620px;
+  overflow-y: auto;
+}
+.archive-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+.archive-row:last-child {
+  border-bottom: 0;
+}
+.archive-row:hover {
+  background: var(--card-2);
+}
+.archive-row.active {
+  background: color-mix(in srgb, var(--primary) 10%, var(--card));
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.archive-row > input[type="checkbox"] {
+  margin-top: 0.22rem;
+  flex-shrink: 0;
+  accent-color: var(--primary);
+}
+.archive-row-main {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.archive-row-main .cell-primary,
+.archive-row-main .cell-secondary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.archive-row-main .cell-secondary {
+  margin-top: 0.25rem;
+  font-size: 0.78rem;
+}
+.archive-row-main:hover .cell-title {
+  color: var(--primary);
+}
+.archive-votes {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.archive-detail {
+  min-width: 0;
+  padding: 0.9rem 1rem 1.1rem;
+}
+.archive-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--line);
+}
+.archive-detail-head h2 {
+  margin: 0.2rem 0 0;
+  font-size: 1.15rem;
+}
+.archive-pick-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  margin: 0.75rem 0;
+  padding: 0.6rem 0.7rem;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+}
+.archive-pick-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.archive-pick-controls select,
+.archive-pick-controls input {
+  height: 32px;
+  padding: 0 0.5rem;
+  font-size: 0.82rem;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+}
+.archive-pick-controls select {
+  min-width: 120px;
+}
+.archive-note-field {
+  flex: 1 1 180px;
+}
+.archive-pick-controls button {
+  height: 32px;
+  padding: 0 0.7rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.archive-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.5rem 0.9rem;
+  margin: 0 0 0.7rem;
+}
+.archive-meta div {
+  min-width: 0;
+}
+.archive-meta dt {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.archive-meta dd {
+  margin: 0.1rem 0 0;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.archive-path {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--muted);
+  padding: 0.35rem 0.5rem;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  overflow-x: auto;
+  white-space: nowrap;
+  margin-bottom: 0.9rem;
+}
+.archive-section-title {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin: 0.9rem 0 0.4rem;
+}
+.archive-statement {
+  font-size: 0.86rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 0.75rem 0.85rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.archive-samples {
+  display: grid;
+  gap: 0.6rem;
+}
+.sample-card {
+  border: 1px solid var(--line);
+  padding: 0.6rem 0.7rem;
+}
+.sample-io {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.6rem;
+  margin-top: 0.35rem;
+}
+.sample-io > div {
+  min-width: 0;
+}
+.sample-io pre {
+  margin: 0.2rem 0 0;
+  padding: 0.45rem 0.55rem;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  max-height: 200px;
+  overflow: auto;
+}
+@media (max-width: 1100px) {
+  .archive-split {
+    grid-template-columns: 1fr;
+  }
+  .archive-list {
+    max-height: 360px;
+  }
+  .archive-detail {
+    order: -1;
+  }
+}
+@media (max-width: 640px) {
+  .archive-actions button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  .archive-bulk > span {
+    width: 100%;
+  }
+}

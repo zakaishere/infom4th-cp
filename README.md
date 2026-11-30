@@ -61,9 +61,15 @@ first start builds the language images (15–30 min); see [docs/DEPLOY_VPS.md](d
   bundled and install themselves once judges are online. See "Blitz rooms" in [API](docs/API.md).
 - Benchmark (Control room, super administrators): send up to 1000 submissions through the
   real queue and judges on a private problem, see every timing, and download an Excel report.
+- Team problem review: a separate read-only statement browser with collections, filters and
+  saved picks, stored locally or in PostgreSQL/Aiven. See [problem review](docs/PROBLEM_REVIEW_APP.md).
+- Archive picker (Control room, super administrators): scan a local problem archive into a
+  text-only catalog, filter and shortlist problems online, and download the catalog or team
+  picks. Statements and at most two sample I/O pairs are stored; secret tests are not.
 
 See [API](docs/API.md), [operations](docs/OPERATIONS.md),
-[database](docs/DATABASE.md), and [security assumptions](docs/SECURITY.md).
+[database](docs/DATABASE.md), [security assumptions](docs/SECURITY.md), and
+[problem review](docs/PROBLEM_REVIEW_APP.md).
 
 ## Verification status
 
@@ -165,6 +171,22 @@ teams; ADMIN and MODERATOR users also get the control room; SUPER_ADMIN addition
 manages judging settings, languages, roles and the audit log. Full screen in the
 arena is a client-side deterrent that blocks the screen when left; it is not
 proctoring or anti-cheat.
+
+## Archive picker
+
+The scanner reads extracted ICPC-style contest packages and writes one text-only JSON catalog.
+Custom checkers, floating-point answers, oversized `data/` directories, unreadable statements and
+problems without samples are skipped. Tier estimates come from the shortest accepted solution.
+
+~~~sh
+node scripts/build-archive-catalog.mjs --archive draft/extracted --out archive-catalog.json
+node --test scripts/build-archive-catalog.test.mjs
+~~~
+
+In the Control room, open **Archive picker** (`#/admin/archive-picker`), import the generated
+JSON, then filter by tier, contest, search text, your own picks or team picks with votes. Pick or
+unpick problems individually or in bulk, add notes, and download the catalog or picks as JSON.
+The import body is limited to 32 MiB; no secret test case is ever sent or stored.
 
 ## Tests
 
