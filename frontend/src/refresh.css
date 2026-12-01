@@ -69,15 +69,17 @@ a.card { color: inherit; display: block; }
 .bar.ok > div { background: var(--ok); }
 
 /* Home: hero and contest cards */
-.hero { background: linear-gradient(120deg, #072b3b 0%, #0b5a6d 55%, #00a8c8 130%); border-bottom: 3px solid var(--primary); }
+.hero { background: linear-gradient(120deg, #072b3b 0%, #0b5a6d 55%, #00a8c8 130%); border-bottom: 3px solid var(--primary); padding: 1.25rem 1.5rem; }
 .hero::before { content: ""; position: absolute; inset: 0; background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px); background-size: 18px 18px; pointer-events: none; }
 .hero > * { position: relative; }
 .hero img { position: absolute; }
-.hero-stats { display: flex; gap: 2.2rem; margin-top: 1.5rem; flex-wrap: wrap; }
-.hero-stats div { display: flex; flex-direction: column; }
-.hero-stats strong { font-family: var(--font-display); font-size: 1.9rem; color: #fff; line-height: 1; }
-.hero-stats span { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.1em; color: #9fd8e6; margin-top: 0.3rem; }
-.contest-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
+.hero h1 { font-size: clamp(1.35rem, 2.4vw, 1.9rem); margin: 0; color: #fff; }
+.hero p { margin: 0; color: #c5e6ef; font-size: 0.92rem; }
+.hero-stats { display: flex; gap: 1.5rem; margin-top: 0.85rem; flex-wrap: wrap; }
+.hero-stats div { display: flex; gap: 0.35rem; align-items: baseline; }
+.hero-stats strong { font-family: var(--font-display); font-size: 1.2rem; color: #fff; line-height: 1; }
+.hero-stats span { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: #9fd8e6; }
+.contest-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 720px)); justify-content: center; gap: 1rem; }
 .contest-card { display: flex !important; flex-direction: column; gap: 0.7rem; padding: 1.1rem 1.2rem; position: relative; overflow: hidden; }
 .contest-card.has-cover { padding: 0; gap: 0; }
 .contest-card .contest-cover {
@@ -102,8 +104,11 @@ a.card { color: inherit; display: block; }
 .contest-card .contest-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; }
 .contest-card h3 { margin: 0; font-size: 1.15rem; }
 .contest-card .big-clock { font-family: var(--font-mono); font-size: 1.6rem; font-weight: 600; letter-spacing: 0.03em; }
+.contest-card.has-cover { border-color: color-mix(in srgb, var(--contest-accent, var(--primary)) 35%, var(--line)); }
+.contest-card.has-cover:hover { border-color: var(--contest-accent, var(--primary)); box-shadow: 0 0 0 1px var(--contest-accent, var(--primary)), 0 12px 34px color-mix(in srgb, var(--contest-accent, var(--primary)) 16%, transparent); }
 .contest-card.live { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok), 0 12px 34px color-mix(in srgb, var(--ok) 22%, transparent); }
 .contest-card.live .big-clock { color: var(--ok); }
+.contest-card.live:hover { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok), 0 12px 34px color-mix(in srgb, var(--ok) 22%, transparent); }
 .contest-card.ended { opacity: 0.85; }
 .contest-theme-accent { color: var(--contest-accent, var(--primary)); }
 .lobby-cover {

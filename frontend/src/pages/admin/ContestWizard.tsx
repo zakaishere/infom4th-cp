@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { get, post, serverNow } from "../../api";
-import { navigate, useData } from "../../app";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { get, post, serverNow, upload } from "../../api";
+import { navigate, useData, useToast } from "../../app";
 import { CONTEST_THEMES, themeStyle } from "../../contestTheme";
 import { ProgressLog, slugify, type LogLine } from "../../components/Wizard";
 import { LanguagePicker } from "../../components/LanguagePicker";
@@ -132,13 +132,31 @@ export default function ContestWizard() {
   const [folderFilter, setFolderFilter] = useState("");
   const [log, setLog] = useState<LogLine[]>([]);
   const [busy, setBusy] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const coverFileRef = useRef<HTMLInputElement>(null);
   const [created, setCreated] = useState<string | null>(null);
+  const toast = useToast();
 
   useEffect(() => {
     try { localStorage.setItem(KEY, JSON.stringify(d)); } catch { /* ignore */ }
   }, [d]);
 
   const set = (change: Partial<Draft>) => setD((old) => ({ ...old, ...change }));
+
+  async function onCoverUpload(file: File | undefined) {
+    if (!file) return;
+    setUploadingCover(true);
+    try {
+      const res = await upload<{ coverUrl: string }>("/api/media/covers", file);
+      set({ coverUrl: res.coverUrl });
+      toast("success", "Cover uploaded");
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setUploadingCover(false);
+      if (coverFileRef.current) coverFileRef.current.value = "";
+    }
+  }
 
   const applyPreset = (kind: ContestFormat, force = false) => {
     const p = PRESETS[kind];
@@ -451,8 +469,13 @@ export default function ContestWizard() {
         </div>
 
         <div className="grid grid-2" style={{ alignItems: "start" }}>
-          <Field label="Cover image URL (optional)" hint="A web image shown on the contest card and lobby.">
-            <input type="url" inputMode="url" placeholder="https://example.com/banner.jpg" value={d.coverUrl} onChange={(e) => set({ coverUrl: e.target.value })} />
+          <Field label="Cover image (optional)" hint="Upload an image or paste a web URL.">
+            <div className="row" style={{ gap: "0.5rem", alignItems: "stretch" }}>
+              <input type="url" inputMode="url" placeholder="https://example.com/banner.jpg or upload" value={d.coverUrl} onChange={(e) => set({ coverUrl: e.target.value })} style={{ flex: 1 }} />
+              <input ref={coverFileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" style={{ display: "none" }} onChange={(e) => onCoverUpload(e.target.files?.[0])} />
+              <button type="button" className="small" disabled={uploadingCover} onClick={() => coverFileRef.current?.click()}>{uploadingCover ? "Uploading..." : "Upload"}</button>
+              {d.coverUrl && <button type="button" className="small ghost" onClick={() => set({ coverUrl: "" })}>Remove</button>}
+            </div>
           </Field>
           <div className="field">
             <span>Colour theme</span>

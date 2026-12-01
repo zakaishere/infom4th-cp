@@ -10,6 +10,7 @@ import org.springframework.context.annotation.*;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -62,6 +63,7 @@ public class SecurityConfiguration {
                         .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/api/time").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/media/**").permitAll()
                         .requestMatchers("/oauth2/**", "/login/oauth2/**", "/logout/connect/back-channel/**").permitAll()
                         .requestMatchers("/api/auth/config", "/api/auth/register", "/api/auth/login", "/api/auth/logout",
                                 "/api/auth/infom4th", "/api/auth/refresh", "/api/auth/forgot-password", "/api/auth/reset-password").permitAll()

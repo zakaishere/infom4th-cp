@@ -120,21 +120,20 @@ export default function Home() {
   return (
     <main className="page">
       <section className="hero">
-        <div className="eyebrow" style={{ color: "#35c7e8" }}>Welcome back, {me?.display_name}</div>
-        <div className="row-between" style={{ alignItems: "flex-start", gap: "1rem" }}>
-          <div>
-            <h1>Ready to compete?</h1>
-            <p>Pick a contest — Basic events, long Warmups, or Normal rounds — register, and enter the arena when the clock hits zero.</p>
+        <div className="row-between" style={{ alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+          <div className="stack" style={{ gap: "0.2rem" }}>
+            <div className="eyebrow" style={{ color: "#35c7e8", margin: 0 }}>Welcome back, {me?.display_name}</div>
+            <h1>Contests</h1>
+            <p className="small">Pick a contest, register, and enter the arena when it starts.</p>
           </div>
           {organizer && <button className="primary" onClick={() => navigate("/admin/contests/new")}>+ New contest</button>}
         </div>
         <div className="hero-stats">
-          <div><strong>{allLive.length}</strong><span>Live now</span></div>
+          <div><strong>{allLive.length}</strong><span>Live</span></div>
           <div><strong>{allUpcoming.length}</strong><span>Upcoming</span></div>
-          <div><strong>{(mine.data ?? []).length}</strong><span>Contests you entered</span></div>
+          <div><strong>{(mine.data ?? []).length}</strong><span>Entered</span></div>
           {next && <div><strong className="mono">{clock(new Date(next.starts_at).getTime() - now)}</strong><span>Until {next.title}</span></div>}
         </div>
-        <img src="/logo.png" alt="" />
       </section>
 
       {allLive.filter((c) => myRuns.has(c.run_id)).map((c) => (

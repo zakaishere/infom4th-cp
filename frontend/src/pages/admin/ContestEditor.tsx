@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { patch } from "../../api";
-import { useAction } from "../../app";
+import { useRef, useState } from "react";
+import { patch, upload } from "../../api";
+import { useAction, useToast } from "../../app";
 import { CONTEST_THEMES, contestTheme, themeStyle } from "../../contestTheme";
 import { Field, Modal } from "../../ui";
 
@@ -22,10 +22,29 @@ export function ContestEditor({ value, onClose, onSaved }: { value: ContestEdito
     theme: value.theme ?? "aurora",
   });
   const [coverBroken, setCoverBroken] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const { busy, run } = useAction();
+  const toast = useToast();
   const theme = contestTheme(f.theme);
   const cover = f.coverUrl.trim();
   const showImage = cover.length > 0 && !coverBroken;
+
+  async function onUpload(file: File | undefined) {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const res = await upload<{ coverUrl: string }>("/api/media/covers", file);
+      setCoverBroken(false);
+      setF((prev) => ({ ...prev, coverUrl: res.coverUrl }));
+      toast("success", "Cover uploaded");
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
 
   return (
     <Modal title="Edit contest details" onClose={onClose} size="xl">
@@ -45,14 +64,23 @@ export function ContestEditor({ value, onClose, onSaved }: { value: ContestEdito
       }}>
         <div className="contest-editor-grid">
           <div className="stack" style={{ gap: "1rem" }}>
-            <Field label="Cover image URL" hint="A web image (https://...). Leave empty for the theme gradient.">
-              <input
-                type="url"
-                inputMode="url"
-                placeholder="https://example.com/banner.jpg"
-                value={f.coverUrl}
-                onChange={(e) => { setCoverBroken(false); setF({ ...f, coverUrl: e.target.value }); }}
-              />
+            <Field label="Cover image" hint="Upload an image or paste a web URL. Leave empty for the theme gradient.">
+              <div className="row" style={{ gap: "0.5rem", alignItems: "stretch" }}>
+                <input
+                  type="url"
+                  inputMode="url"
+                  placeholder="https://example.com/banner.jpg or upload"
+                  value={f.coverUrl}
+                  onChange={(e) => { setCoverBroken(false); setF({ ...f, coverUrl: e.target.value }); }}
+                  style={{ flex: 1 }}
+                />
+                <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" style={{ display: "none" }}
+                  onChange={(e) => onUpload(e.target.files?.[0])} />
+                <button type="button" className="small" disabled={uploading} onClick={() => fileRef.current?.click()}>
+                  {uploading ? "Uploading..." : "Upload"}
+                </button>
+                {f.coverUrl && <button type="button" className="small ghost" onClick={() => { setCoverBroken(false); setF({ ...f, coverUrl: "" }); }}>Remove</button>}
+              </div>
             </Field>
 
             <div>

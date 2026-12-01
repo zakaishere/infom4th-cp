@@ -257,3 +257,29 @@ export const post = <T = any>(path: string, body: unknown = {}, idempotencyKey?:
 export const put = <T = any>(path: string, body: unknown) => api<T>("PUT", path, { body });
 export const patch = <T = any>(path: string, body: unknown) => api<T>("PATCH", path, { body });
 export const del = <T = any>(path: string) => api<T>("DELETE", path);
+
+export async function upload<T = any>(path: string, file: File): Promise<T> {
+  const send = async (token: string | null) => {
+    const headers: Record<string, string> = {};
+    const xsrf = readCookie("XSRF-TOKEN");
+    if (xsrf) headers["X-XSRF-TOKEN"] = xsrf;
+    if (token) headers["Authorization"] = "Bearer " + token;
+    const form = new FormData();
+    form.append("file", file);
+    const response = await fetch(path, { method: "POST", credentials: "include", headers, body: form });
+    const text = response.status === 204 ? "" : await response.text();
+    return { response, data: (text ? safeJson(text) : undefined) as T | undefined };
+  };
+  let result = await send(accessToken);
+  if (result.response.status === 401 && accessToken) {
+    accessToken = null;
+    result = await send(null);
+  }
+  const { response, data } = result;
+  if (!response.ok) {
+    if (response.status === 401) accessToken = null;
+    const message = (data && typeof data === "object" && "error" in data && String(data.error)) || statusText(response.status);
+    throw new ApiError(response.status, message);
+  }
+  return data as T;
+}

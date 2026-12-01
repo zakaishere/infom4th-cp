@@ -95,6 +95,8 @@ cp:
   # Contest dates and times are shown in this zone on every screen, whatever a laptop is set to.
   display-timezone: ${DISPLAY_TIMEZONE:UTC}
   cors-origins: ${CORS_ORIGINS:http://localhost:3000}
+  storage:
+    dir: ${CP_STORAGE_DIR:./data/uploads}
   mail:
     from: ${MAIL_FROM:noreply@localhost}
 management:
