@@ -892,9 +892,9 @@ function RunMonitor({ run: r, problems, onChanged, holdsResults }: { run: Run; p
           <button className={tab === "standings" ? "active" : ""} onClick={() => setTab("standings")}>Jury standings</button>
           <button className={tab === "clarifications" ? "active" : ""} onClick={() => setTab("clarifications")}>Clarifications{open_ ? ` (${open_} open)` : ""}</button>
           <button className={tab === "announce" ? "active" : ""} onClick={() => setTab("announce")}>Announce</button>
-          <button className={(tab === "fullscreen" ? "active " : "") + (awayNow ? "fullscreen-tab-alert" : "")} onClick={() => setTab("fullscreen")}>Full screen log{fullscreenCount ? ` (${fullscreenCount})` : ""}{awayNow ? ` · ${awayNow} away` : ""}</button>
+          <button className={(tab === "fullscreen" ? "active " : "") + (awayNow ? "fullscreen-tab-alert" : "")} onClick={() => setTab("fullscreen")}>Monitoring{fullscreenCount ? ` (${fullscreenCount})` : ""}{awayNow ? ` · ${awayNow} away` : ""}</button>
         </div>
-        {tab === "fullscreen" && <><ErrorBox error={fullscreenLog.error} /><FullscreenPanel runId={r.id} ended={phase.phase === "ended"} data={fullscreenLog.data} /></>}
+        {tab === "fullscreen" && <><ErrorBox error={fullscreenLog.error} /><FullscreenPanel runId={r.id} ended={phase.phase === "ended"} data={fullscreenLog.data} labels={labels} onRefresh={fullscreenLog.reload} /></>}
         {tab === "submissions" && (
           <>
             <input placeholder="Filter by entrant, handle or problem" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ maxWidth: 360 }} />

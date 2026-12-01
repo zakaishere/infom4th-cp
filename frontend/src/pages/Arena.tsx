@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { get, post } from "../api";
 import { navigate, useAction, useAuth, useData, useServerClock, useToast } from "../app";
 import { verdictShown } from "../lib/latency";
-import { markFullscreenEntered, reportFullscreen, sendFullscreenReports, wasFullscreenEntered } from "../lib/fullscreenLog";
+import { markFullscreenEntered, reportFullscreen, sendFullscreenReports, sendPresenceHeartbeat, wasFullscreenEntered } from "../lib/fullscreenLog";
 import { ProblemStatement, SubmissionModal, SubmissionTable, SubmitPanel, pending, uuid, type ProblemDetail, type SubmissionRow } from "../components/Problem";
 import Standings, { SCORING_INFO, firstSolves, totalOf, useBoard, type Board } from "../components/Standings";
 import { Badge, ErrorBox, Field, LiveDot, Loading, Markdown, Ring, clock, shortClock, timeOf, when } from "../ui";
@@ -43,8 +43,18 @@ function useFullscreen(required: boolean, runId: string) {
       reportFullscreen(runId, uuid(), "left", "LEFT_FULLSCREEN", "PAGE_RELOAD");
     }
     // Clicking another window or a second monitor can leave full screen untouched.
-    const blur = () => { if (document.fullscreenElement) reportFullscreen(runId, uuid(), "left", "LOST_FOCUS", "OTHER_WINDOW"); };
-    const focus = () => reportFullscreen(runId, uuid(), "returned", "LOST_FOCUS", "OTHER_WINDOW");
+    let focusLost = false;
+    const blur = () => {
+      if (document.fullscreenElement) {
+        focusLost = true;
+        reportFullscreen(runId, uuid(), "left", "LOST_FOCUS", "OTHER_WINDOW");
+      }
+    };
+    const focus = () => {
+      if (!focusLost) return;
+      focusLost = false;
+      reportFullscreen(runId, uuid(), "returned", "LOST_FOCUS", "OTHER_WINDOW");
+    };
     document.addEventListener("fullscreenchange", change);
     window.addEventListener("blur", blur);
     window.addEventListener("focus", focus);
@@ -90,6 +100,35 @@ export default function Arena({ runId }: { runId: string }) {
   const mustStayFullscreen = phase === "live" && Boolean(entry) && fullscreenRequired;
   const fullscreen = useFullscreen(mustStayFullscreen, runId);
   const showFullscreen = fullscreen.supported && !fullscreen.active && fullscreenRequired;
+
+  // Always monitor tab visibility and active presence while a live entrant is in the Arena,
+  // even when fullscreen isn't enforced or the browser declined it.
+  const isLiveEntrant = phase === "live" && Boolean(entry);
+  useEffect(() => {
+    if (!isLiveEntrant) return;
+    void sendFullscreenReports(runId);
+    void sendPresenceHeartbeat(runId);
+    const heartbeat = setInterval(() => void sendPresenceHeartbeat(runId), 25000);
+    let tabHidden = document.visibilityState === "hidden";
+    if (tabHidden) reportFullscreen(runId, uuid(), "left", "TAB_HIDDEN", "TAB_SWITCH");
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        if (!tabHidden) {
+          tabHidden = true;
+          reportFullscreen(runId, uuid(), "left", "TAB_HIDDEN", "TAB_SWITCH");
+        }
+      } else if (tabHidden) {
+        tabHidden = false;
+        reportFullscreen(runId, uuid(), "returned", "TAB_HIDDEN", "TAB_SWITCH");
+        void sendPresenceHeartbeat(runId);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(heartbeat);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [isLiveEntrant, runId]);
 
   // Problems are withheld until the start; refetch the run as soon as the clock passes it.
   const reloadRun = detail.reload;
@@ -328,6 +367,7 @@ export default function Arena({ runId }: { runId: string }) {
                   disabled={phase !== "live" || r.submissions_paused || !entry}
                   disabledReason={!entry ? "You are not an entrant of this contest." : phase !== "live" ? "The contest is over." : "Organizers paused submissions. Keep working; submit when resumed."}
                   onSubmitted={() => submissions.reload()}
+                  onExternalPaste={isLiveEntrant ? (info) => reportFullscreen(runId, uuid(), "left", "LARGE_PASTE", "EXTERNAL_PASTE", { problemSlot: slot, metadata: info }) : undefined}
                   signature={parseSignature(problems[slot].function_signature)}
                 /> : <Loading label="Loading editor…" />}
                 <div>

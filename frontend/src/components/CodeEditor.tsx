@@ -7,6 +7,7 @@ import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit, syn
   StreamLanguage, type LanguageSupport } from "@codemirror/language";
 import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, moveCompletionSelection, startCompletion } from "@codemirror/autocomplete";
 import { completionsFor } from "../lib/completions";
+import { markInternalCopy, wasCopiedInternally } from "../lib/fullscreenLog";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { cpp } from "@codemirror/lang-cpp";
@@ -56,18 +57,20 @@ const theme = EditorView.theme({
   ".cm-panels input, .cm-panels button": { width: "auto", padding: "2px 6px" },
 }, { dark: true });
 
-export function CodeEditor({ value, onChange, onSubmit, onRun, onLookup, readOnly, language }: {
+export function CodeEditor({ value, onChange, onSubmit, onRun, onLookup, onExternalPaste, readOnly, language }: {
   value: string; onChange?: (v: string) => void; onSubmit?: () => void; onRun?: () => void; readOnly?: boolean; language?: string;
   /** F1: look up the word under the cursor in the reference. */
   onLookup?: (word: string) => void;
+  /** Fired when a large block of text not copied from inside the editor is pasted. */
+  onExternalPaste?: (info: { chars: number; lines: number }) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const languageSlot = useRef(new Compartment());
   const readOnlySlot = useRef(new Compartment());
   // Latest callbacks without recreating the editor.
-  const callbacks = useRef({ onChange, onSubmit, onRun, onLookup });
-  callbacks.current = { onChange, onSubmit, onRun, onLookup };
+  const callbacks = useRef({ onChange, onSubmit, onRun, onLookup, onExternalPaste });
+  callbacks.current = { onChange, onSubmit, onRun, onLookup, onExternalPaste };
   const suggestions = useRef(completionsFor(language));
   useEffect(() => { suggestions.current = completionsFor(language); }, [language]);
 
@@ -84,6 +87,24 @@ export function CodeEditor({ value, onChange, onSubmit, onRun, onLookup, readOnl
           autocompletion({ activateOnTyping: true, defaultKeymap: false, interactionDelay: 0, override: [(context) => suggestions.current(context)] }),
           rectangularSelection(), crosshairCursor(), highlightActiveLine(),
           highlightSelectionMatches(), indentUnit.of("    "), EditorState.tabSize.of(4), theme,
+          EditorView.domEventHandlers({
+            copy(_e, v) {
+              const sel = v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to);
+              if (sel) markInternalCopy(sel);
+            },
+            cut(_e, v) {
+              const sel = v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to);
+              if (sel) markInternalCopy(sel);
+            },
+            paste(e) {
+              const text = e.clipboardData?.getData("text/plain") ?? "";
+              if (!text || wasCopiedInternally(text)) return;
+              const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+              if (text.length >= 120 || lines >= 5) {
+                callbacks.current.onExternalPaste?.({ chars: text.length, lines });
+              }
+            },
+          }),
           Prec.highest(keymap.of([
             { key: "Mod-Enter", run: () => { callbacks.current.onSubmit?.(); return true; } },
             { key: "Mod-'", run: () => { callbacks.current.onRun?.(); return true; } },
