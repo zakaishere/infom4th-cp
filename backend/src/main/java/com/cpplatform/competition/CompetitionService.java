@@ -54,12 +54,14 @@ public class CompetitionService {
     static final Set<String> CONFIGURATION_FIELDS=Set.of("format","mode","maxTeamSize","durationSeconds","days",
             "freezeBeforeEndSeconds","publishToPractice","requireFullscreen","scoringSystem","penalizeCompilationErrors",
             "wrongAttemptPenaltySeconds","languages","registrationOpensAt","registrationClosesAt","rated");
-    /** A cover is a web image URL, never an upload. */
+    /** A cover is a web image URL or an uploaded cover path served by the platform. */
     static String coverUrl(Object value) {
         if(value==null)return null;
         String url=String.valueOf(value).trim();
         if(url.isEmpty())return null;
-        Api.require(url.length()<=2048 && url.matches("(?i)^https?://\\S+$"),HttpStatus.BAD_REQUEST,"Cover must be an http(s) image URL");
+        boolean web=url.matches("(?i)^https?://\\S+$");
+        boolean uploaded=url.matches("(?i)^/api/media/covers/[a-z0-9][a-z0-9._-]*\\.(png|jpe?g|gif|webp|avif)$");
+        Api.require(url.length()<=2048 && (web||uploaded),HttpStatus.BAD_REQUEST,"Cover must be an http(s) image URL or an uploaded image");
         return url;
     }
     static String contestTheme(Object value) {
