@@ -127,8 +127,8 @@ export function useDocs() {
 }
 
 /** Editor with language choice, autosaved drafts and idempotent submission. */
-export function SubmitPanel({ scope, languages, path, disabled, disabledReason, onSubmitted, signature = null }: {
-  scope: string; languages: string[]; path: string; disabled?: boolean; disabledReason?: string; onSubmitted: () => void; signature?: Signature | null;
+export function SubmitPanel({ scope, languages, path, disabled, disabledReason, onSubmitted, onExternalPaste, signature = null }: {
+  scope: string; languages: string[]; path: string; disabled?: boolean; disabledReason?: string; onSubmitted: () => void; onExternalPaste?: (info: { chars: number; lines: number }) => void; signature?: Signature | null;
 }) {
   const toast = useToast();
   const [language, setLanguage] = useState(() => {
@@ -179,7 +179,7 @@ export function SubmitPanel({ scope, languages, path, disabled, disabledReason, 
       </div>
       {disabled && disabledReason && <div className="notice warn small">{disabledReason}</div>}
       {languages.length === 0 && <div className="notice warn small">No language is currently enabled for this problem.</div>}
-      <CodeEditor value={source} onChange={setSource} onSubmit={submit} onLookup={docs.onLookup} language={language} />
+      <CodeEditor value={source} onChange={setSource} onSubmit={submit} onLookup={docs.onLookup} onExternalPaste={onExternalPaste} language={language} />
       <div className="small muted">{signature ? "Complete the function; the judge calls it on every test." : "Read from standard input, write to standard output. Java classes must be named Main."} Drafts are saved in this browser. Press Tab to accept a suggestion.</div>
       {docs.open && <DocsPanel language={language} onClose={docs.close} lookup={docs.lookup} />}
     </div>
