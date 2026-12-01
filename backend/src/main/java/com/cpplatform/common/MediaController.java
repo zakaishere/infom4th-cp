@@ -16,10 +16,15 @@ import java.util.*;
 /** Uploads and serves contest cover images. Covers are stored on disk; the DB stores the served path. */
 @RestController
 public class MediaController {
-    private static final long MAX_BYTES = 5L * 1024 * 1024;
+    private static final long MAX_BYTES = 10L * 1024 * 1024;
     private static final Map<String, String> TYPES = Map.of(
-            "image/png", "png", "image/jpeg", "jpg", "image/gif", "gif",
-            "image/webp", "webp", "image/avif", "avif");
+            "image/png", "png",
+            "image/jpeg", "jpg",
+            "image/jpg", "jpg",
+            "image/pjpeg", "jpg",
+            "image/gif", "gif",
+            "image/webp", "webp",
+            "image/avif", "avif");
     private static final Map<String, MediaType> MEDIA = Map.of(
             "png", MediaType.IMAGE_PNG, "jpg", MediaType.IMAGE_JPEG, "gif", MediaType.IMAGE_GIF,
             "webp", MediaType.parseMediaType("image/webp"), "avif", MediaType.parseMediaType("image/avif"));
@@ -39,11 +44,13 @@ public class MediaController {
     public Map<String, String> uploadCover(Authentication auth, @RequestParam("file") MultipartFile file) throws IOException {
         access.organizer(Actor.of(auth));
         Api.require(file != null && !file.isEmpty(), HttpStatus.BAD_REQUEST, "Choose an image file");
-        Api.require(file.getSize() <= MAX_BYTES, HttpStatus.BAD_REQUEST, "Cover image must be 5 MB or smaller");
-        String contentType = String.valueOf(file.getContentType()).toLowerCase(Locale.ROOT);
+        Api.require(file.getSize() <= MAX_BYTES, HttpStatus.BAD_REQUEST, "Cover image must be 10 MB or smaller");
+        String rawType = file.getContentType();
+        String contentType = rawType == null ? "" : rawType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
         String ext = TYPES.get(contentType);
         if (ext == null) ext = extFromName(file.getOriginalFilename());
         Api.require(ext != null, HttpStatus.BAD_REQUEST, "Cover must be a PNG, JPEG, GIF, WebP, or AVIF image");
+        Files.createDirectories(coversDir);
         String name = UUID.randomUUID().toString().replace("-", "") + "." + ext;
         Path target = coversDir.resolve(name).normalize();
         Api.require(target.getParent().equals(coversDir), HttpStatus.BAD_REQUEST, "Invalid file name");
@@ -68,10 +75,10 @@ public class MediaController {
     private static String extFromName(String name) {
         if (name == null) return null;
         String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".jpeg") || lower.endsWith(".jfif")) return "jpg";
         for (var e : TYPES.entrySet()) {
-            String ext = "." + (e.getValue().equals("jpg") ? "jpg" : e.getValue());
+            String ext = "." + e.getValue();
             if (lower.endsWith(ext)) return e.getValue();
-            if (e.getValue().equals("jpg") && lower.endsWith(".jpeg")) return "jpg";
         }
         return null;
     }

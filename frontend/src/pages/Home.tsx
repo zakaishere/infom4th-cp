@@ -74,11 +74,11 @@ function ContestCard({ c, now, registered, organizer }: { c: Competition; now: n
         {c.problem_count != null && <span>▤ {c.problem_count} problems</span>}
         {c.entrant_count != null && <span>👥 {c.entrant_count} {c.mode === "TEAM" ? "teams" : "entrants"}</span>}
       </div>
-      <div className="row" style={{ marginTop: "auto" }}>
+      <div className="contest-card-actions">
         <a className={"btn" + (enter || (p.phase === "upcoming" && !registered) ? " primary" : "")} href={(enter ? "#/arena/" : "#/run/") + c.run_id}>
           {enter ? "Enter arena ▸" : p.phase === "ended" ? "Results & scoreboard" : registered ? "Open lobby" : p.phase === "live" ? "Join now" : "Register"}
         </a>
-        {organizer && <a className="btn small" href={"#/admin/contests/" + c.id}>Manage</a>}
+        {organizer && <a className="btn" href={"#/admin/contests/" + c.id}>Manage</a>}
       </div>
     </>
   );

@@ -145,11 +145,15 @@ export default function ContestWizard() {
 
   async function onCoverUpload(file: File | undefined) {
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast("error", "Cover image must be 10 MB or smaller");
+      return;
+    }
     setUploadingCover(true);
     try {
       const res = await upload<{ coverUrl: string }>("/api/media/covers", file);
       set({ coverUrl: res.coverUrl });
-      toast("success", "Cover uploaded");
+      toast("success", "Cover banner uploaded");
     } catch (e) {
       toast("error", e instanceof Error ? e.message : "Upload failed");
     } finally {
@@ -469,31 +473,42 @@ export default function ContestWizard() {
         </div>
 
         <div className="grid grid-2" style={{ alignItems: "start" }}>
-          <Field label="Cover image (optional)" hint="Upload an image or paste a web URL.">
-            <div className="row" style={{ gap: "0.5rem", alignItems: "stretch" }}>
-              <input type="url" inputMode="url" placeholder="https://example.com/banner.jpg or upload" value={d.coverUrl} onChange={(e) => set({ coverUrl: e.target.value })} style={{ flex: 1 }} />
+          <Field label="Cover banner (optional)" hint="Upload an image (max 10 MB) or paste an https:// URL.">
+            <div className="cover-input-row">
+              <input type="text" placeholder="https://example.com/banner.jpg or upload" value={d.coverUrl} onChange={(e) => set({ coverUrl: e.target.value })} />
               <input ref={coverFileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" style={{ display: "none" }} onChange={(e) => onCoverUpload(e.target.files?.[0])} />
-              <button type="button" className="small" disabled={uploadingCover} onClick={() => coverFileRef.current?.click()}>{uploadingCover ? "Uploading..." : "Upload"}</button>
-              {d.coverUrl && <button type="button" className="small ghost" onClick={() => set({ coverUrl: "" })}>Remove</button>}
+              <button type="button" disabled={uploadingCover} onClick={() => coverFileRef.current?.click()}>{uploadingCover ? "Uploading…" : "Upload"}</button>
+              {d.coverUrl && <button type="button" className="ghost" onClick={() => set({ coverUrl: "" })}>Clear</button>}
             </div>
           </Field>
           <div className="field">
             <span>Colour theme</span>
             <div className="theme-swatches" style={{ marginTop: "0.35rem" }}>
               {CONTEST_THEMES.map((t) => (
-                <button key={t.id} type="button" className={"theme-swatch" + (d.theme === t.id ? " active" : "")} onClick={() => set({ theme: t.id })} aria-pressed={d.theme === t.id}>
-                  <span className="swatch-color" style={{ background: t.gradient }} />
+                <button key={t.id} type="button" className={"theme-swatch" + (d.theme === t.id ? " active" : "")} style={{ ["--swatch-accent" as string]: t.accent }} onClick={() => set({ theme: t.id })} aria-pressed={d.theme === t.id}>
+                  <span className="swatch-color" style={{ background: t.gradient }}>
+                    {d.theme === t.id && <span className="swatch-check" aria-hidden="true">✓</span>}
+                  </span>
                   <span className="swatch-name">{t.name}</span>
                 </button>
               ))}
             </div>
           </div>
         </div>
-        <div className={"contest-cover-preview" + (d.coverUrl.trim() ? " has-image" : "")} style={{ ...themeStyle(d.theme), minHeight: 140 }}>
+        <div
+          className={"contest-cover-preview" + (d.coverUrl.trim() ? " has-image" : "")}
+          style={{ ...themeStyle(d.theme), minHeight: 156 }}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => { e.preventDefault(); const file = e.dataTransfer.files?.[0]; if (file) onCoverUpload(file); }}
+        >
           {d.coverUrl.trim() && <img src={d.coverUrl.trim()} alt="" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />}
+          <div className="contest-cover-pattern" aria-hidden="true" />
           <div className="contest-cover-scrim" />
           <div className="contest-cover-copy">
-            <div className="eyebrow">{CONTEST_THEMES.find((t) => t.id === d.theme)?.name ?? "Aurora"} theme</div>
+            <div className="contest-cover-badge">
+              <span className="swatch-dot" style={{ background: CONTEST_THEMES.find((t) => t.id === d.theme)?.accent ?? "#35c7e8" }} />
+              <span>{CONTEST_THEMES.find((t) => t.id === d.theme)?.name ?? "Aurora"} theme</span>
+            </div>
             <h3>{d.title.trim() || "Contest title"}</h3>
           </div>
         </div>

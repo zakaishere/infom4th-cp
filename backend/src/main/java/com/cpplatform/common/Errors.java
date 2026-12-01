@@ -7,6 +7,8 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.Map;
 
@@ -29,6 +31,14 @@ public class Errors {
     @ExceptionHandler({IllegalArgumentException.class, ClassCastException.class, HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class, MissingRequestHeaderException.class})
     ResponseEntity<?> malformed(Exception error) {
         return ResponseEntity.badRequest().body(Map.of("error","Invalid request"));
+    }
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<?> tooLarge(MaxUploadSizeExceededException error) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(Map.of("error", "Uploaded file is too large (maximum 10 MB)"));
+    }
+    @ExceptionHandler(MultipartException.class)
+    ResponseEntity<?> multipart(MultipartException error) {
+        return ResponseEntity.badRequest().body(Map.of("error", "Could not read uploaded file. Please try again with a PNG, JPEG, GIF, WebP, or AVIF image under 10 MB."));
     }
     @ExceptionHandler(IllegalStateException.class)
     ResponseEntity<?> illegalState(IllegalStateException error) {
