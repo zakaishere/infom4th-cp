@@ -8,8 +8,10 @@ import { ProblemPreviewModal } from "./ProblemModals";
 import { SubmissionModal } from "../../components/Problem";
 import Standings from "../../components/Standings";
 import { DifficultyPill } from "../Practice";
+import { themeStyle } from "../../contestTheme";
 import { Badge, CONTEST_FORMAT_LABEL, Empty, ErrorBox, Field, LANGUAGE_NAMES, LiveDot, Loading, ReasonDialog, UserLink, Verdict, clock, formatDuration, fromZoneInput, localTimeZone, timeOf, toZoneInput, when } from "../../ui";
 import { runPhase } from "../Home";
+import { ContestEditor } from "./ContestEditor";
 
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: "Draft", INTERNAL_TESTING: "Tested", READY: "Ready", SCHEDULED: "Waiting to start", RUNNING: "Live", FINISHED: "Finished", ARCHIVED: "Archived",
@@ -44,7 +46,7 @@ function Lifecycle({ status, hasProblems }: { status: string; hasProblems: boole
 }
 
 type ContestFormat = "STANDARD" | "BASIC" | "WARMUP";
-type Competition = { id: string; slug: string; title: string; status: string; visibility: string; published_at: string | null; created_at: string; contest_format?: ContestFormat };
+type Competition = { id: string; slug: string; title: string; status: string; visibility: string; published_at: string | null; created_at: string; contest_format?: ContestFormat; cover_url?: string | null; theme?: string | null };
 
 export function ContestList() {
   const list = useData<Competition[]>("/api/manage/competitions");
@@ -199,6 +201,7 @@ export function ContestDetail({ id }: { id: string }) {
   const [launchMode, setLaunchMode] = useState<"manual" | "now" | "scheduled">("manual");
   const [controlRun, setControlRun] = useState<{ id: string; action: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editingDetails, setEditingDetails] = useState(false);
   const [section, setSection] = useState<ManageTab | null>(route.query.get("tab") === "fullscreen" ? "monitor" : null);
   const { busy, run } = useAction();
 
@@ -238,6 +241,7 @@ export function ContestDetail({ id }: { id: string }) {
   const started = ["RUNNING", "FINISHED"].includes(c.status) || (official ? official.status !== "PENDING" : false);
   const waitingToStart = Boolean(official && official.status === "PENDING" && !started);
   const canEditProblems = !sealed || waitingToStart;
+  const canEditDetails = !started && c.status !== "ARCHIVED";
   const defaultTab: ManageTab = started && activeRun ? "monitor" : "problems";
   const activeTab: ManageTab = section ?? defaultTab;
   const sortedProblems = [...c.problems].sort((a, b) => (a.release_day ?? 1) - (b.release_day ?? 1) || a.slot - b.slot);
@@ -265,6 +269,7 @@ export function ContestDetail({ id }: { id: string }) {
       <div className="row-between">
         <a href="#/admin/contests" className="small">← All contests</a>
         <div className="row" style={{ gap: "0.5rem" }}>
+          {canEditDetails && <button type="button" className="small" onClick={() => setEditingDetails(true)}>Edit details</button>}
           {official && <a className="btn small ghost" href={"#/run/" + official.id}>Open lobby</a>}
           {official && <a className="btn small ghost" href={"#/arena/" + official.id}>Preview arena</a>}
           {sealed && !official && (
@@ -276,29 +281,33 @@ export function ContestDetail({ id }: { id: string }) {
         </div>
       </div>
 
-      {/* Header */}
-      <div className="page-head" style={{ marginBottom: 0 }}>
-        <div>
-          <h1 style={{ marginBottom: "0.35rem" }}>{c.title}</h1>
-          <div className="row" style={{ gap: "0.45rem" }}>
+      <div className="contest-cover-banner" style={themeStyle(c.theme)}>
+        {c.cover_url && <img src={c.cover_url} alt="" loading="lazy" />}
+        <div className="contest-cover-scrim" />
+        <div className="contest-cover-copy">
+          <div className="eyebrow">{formatName} contest</div>
+          <h2>{c.title}</h2>
+          <div className="row" style={{ gap: "0.45rem", marginTop: "0.35rem", flexWrap: "wrap" }}>
             <Badge tone={c.status === "RUNNING" ? "ok" : c.status === "SCHEDULED" ? "info" : "neutral"}>
               {waitingToStart && official?.manual_start ? "Registration open" : (STATUS_LABEL[c.status] ?? c.status)}
             </Badge>
-            <span className="tag">{formatName}</span>
-            <span className="tag">{c.version.mode === "TEAM" ? "Teams" : "Individual"}</span>
-            <span className="tag">{c.version.scoring_system ?? "ICPC"}</span>
-            <span className="small muted">
+            <span className="tag" style={{ color: "#fff", borderColor: "rgba(255,255,255,0.35)", background: "rgba(255,255,255,0.08)" }}>{c.version.mode === "TEAM" ? "Teams" : "Individual"}</span>
+            <span className="tag" style={{ color: "#fff", borderColor: "rgba(255,255,255,0.35)", background: "rgba(255,255,255,0.08)" }}>{c.version.scoring_system ?? "ICPC"}</span>
+            <span className="small" style={{ color: "rgba(255,255,255,0.85)" }}>
               {length} · {c.problems.length} problem{c.problems.length === 1 ? "" : "s"}
               {c.version.publish_to_practice ? (c.practice_published_at ? " · in Problem Set" : " · goes to Problem Set after") : ""}
             </span>
           </div>
         </div>
-        {waitingToStart && official && (
+      </div>
+
+      {waitingToStart && official && (
+        <div className="row" style={{ justifyContent: "flex-end" }}>
           <button className="primary" disabled={busy || c.problems.length === 0} onClick={() => setControlRun({ id: official.id, action: "start-now" })}>
             Start contest now ({length})
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       <Lifecycle status={c.status} hasProblems={c.problems.length > 0} />
 
@@ -672,6 +681,7 @@ export function ContestDetail({ id }: { id: string }) {
           {!sealed ? (
             <section className="card stack">
               <SettingsForm d={c} onSaved={refresh} />
+              <span className="small muted">Name, description, rules, cover and theme are in <strong>Edit details</strong>.</span>
             </section>
           ) : (
             <section className="card stack">
@@ -681,7 +691,12 @@ export function ContestDetail({ id }: { id: string }) {
                 <div><span className="muted">Scoring</span><div><strong>{c.version.scoring_system ?? "ICPC"}</strong></div></div>
                 <div><span className="muted">Full screen</span><div><strong>{c.version.require_fullscreen ? "Required" : "Optional"}</strong></div></div>
               </div>
-              <span className="small muted">Settings are locked once published. Need to change duration, mode, or scoring? Delete this contest and create a fresh one, or edit problems in the Problems tab before starting.</span>
+              <span className="small muted">
+                {canEditDetails
+                  ? "Contest details (name, description, rules, cover, theme) can still be edited before the contest starts. Duration, mode, scoring and problems are locked once published."
+                  : "Contest configuration is locked. Contest details can no longer be changed after the contest has started."}
+              </span>
+              {canEditDetails && <div><button type="button" className="small" onClick={() => setEditingDetails(true)}>Edit details</button></div>}
             </section>
           )}
         </div>
@@ -723,6 +738,20 @@ export function ContestDetail({ id }: { id: string }) {
           onClose={() => setPreviewVersionId(null)}
         />
       )}
+      {editingDetails && (
+        <ContestEditor
+          value={{
+            id: c.id,
+            title: c.title,
+            description: c.version.description_md,
+            rules: c.version.rules_md,
+            coverUrl: c.cover_url ?? null,
+            theme: c.theme ?? "aurora",
+          }}
+          onClose={() => setEditingDetails(false)}
+          onSaved={refresh}
+        />
+      )}
     </div>
   );
 }
@@ -730,11 +759,8 @@ export function ContestDetail({ id }: { id: string }) {
 function SettingsForm({ d, onSaved }: { d: Detail; onSaved: () => void }) {
   const initTotalMin = Math.max(1, Math.round(d.version.duration_seconds / 60));
   const [f, setF] = useState({
-    title: d.title,
     format: (d.version.contest_format ?? "STANDARD") as ContestFormat,
     scoring: (d.version.scoring_system ?? "ICPC") as "ICPC" | "IOI" | "CODEFORCES" | "ATCODER",
-    description: d.version.description_md,
-    rules: d.version.rules_md,
     days: Math.floor(initTotalMin / 1440),
     hours: Math.floor((initTotalMin % 1440) / 60),
     minutes: initTotalMin % 60,
@@ -750,11 +776,8 @@ function SettingsForm({ d, onSaved }: { d: Detail; onSaved: () => void }) {
       e.preventDefault();
       run(async () => {
         await patch("/api/manage/competitions/" + d.id, {
-          title: f.title,
           format: f.format,
           scoringSystem: f.scoring,
-          description: f.description,
-          rules: f.rules,
           durationSeconds,
           freezeBeforeEndSeconds: Math.min(f.freezeMinutes * 60, durationSeconds - 1),
           wrongAttemptPenaltySeconds: f.penaltyMinutes * 60,
@@ -764,14 +787,21 @@ function SettingsForm({ d, onSaved }: { d: Detail; onSaved: () => void }) {
         onSaved();
       }, "Contest settings saved");
     }}>
-      <h3 style={{ margin: 0 }}>Contest settings</h3>
+      <h3 style={{ margin: 0 }}>Contest configuration</h3>
       <div className="grid grid-2">
-        <Field label="Title"><input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
         <Field label="Category (for filtering)">
           <select value={f.format} onChange={(e) => setF({ ...f, format: e.target.value as ContestFormat })}>
             <option value="BASIC">Basic</option>
             <option value="WARMUP">Warmup</option>
             <option value="STANDARD">Normal</option>
+          </select>
+        </Field>
+        <Field label="Scoring system">
+          <select value={f.scoring} onChange={(e) => setF({ ...f, scoring: e.target.value as typeof f.scoring })}>
+            <option value="ICPC">ICPC</option>
+            <option value="IOI">IOI</option>
+            <option value="CODEFORCES">Codeforces</option>
+            <option value="ATCODER">AtCoder</option>
           </select>
         </Field>
       </div>
@@ -786,26 +816,16 @@ function SettingsForm({ d, onSaved }: { d: Detail; onSaved: () => void }) {
             <span className="small muted">m</span>
           </div>
         </Field>
-        <Field label="Scoring system">
-          <select value={f.scoring} onChange={(e) => setF({ ...f, scoring: e.target.value as typeof f.scoring })}>
-            <option value="ICPC">ICPC</option>
-            <option value="IOI">IOI</option>
-            <option value="CODEFORCES">Codeforces</option>
-            <option value="ATCODER">AtCoder</option>
-          </select>
-        </Field>
         <Field label="Freeze before end (min)"><input type="number" min={0} value={f.freezeMinutes} onChange={(e) => setF({ ...f, freezeMinutes: Number(e.target.value) })} /></Field>
+        {f.scoring === "ICPC" ? (
+          <Field label="Penalty per rejection (min)"><input type="number" min={0} value={f.penaltyMinutes} onChange={(e) => setF({ ...f, penaltyMinutes: Number(e.target.value) })} /></Field>
+        ) : <div />}
       </div>
-      {f.scoring === "ICPC" && (
-        <Field label="Penalty per rejection (min)"><input type="number" min={0} value={f.penaltyMinutes} onChange={(e) => setF({ ...f, penaltyMinutes: Number(e.target.value) })} style={{ maxWidth: 180 }} /></Field>
-      )}
       <div className="row" style={{ gap: "1rem" }}>
         <label className="check small"><input type="checkbox" checked={f.requireFullscreen} onChange={(e) => setF({ ...f, requireFullscreen: e.target.checked })} />Require full screen in the arena</label>
         <label className="check small"><input type="checkbox" checked={f.publishToPractice} onChange={(e) => setF({ ...f, publishToPractice: e.target.checked })} />Publish problems to Problem Set when contest ends</label>
       </div>
-      <Field label="Description (Markdown)"><textarea rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
-      <Field label="Rules (Markdown)"><textarea rows={3} value={f.rules} onChange={(e) => setF({ ...f, rules: e.target.value })} /></Field>
-      <div><button className="primary" disabled={busy}>Save settings</button></div>
+      <div><button className="primary" disabled={busy}>Save configuration</button></div>
     </form>
   );
 }

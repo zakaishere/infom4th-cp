@@ -37,7 +37,7 @@ public class CompetitionQueries {
     }
     /** Published public competitions with their official run. */
     public List<Map<String,Object>> published() {
-        return db.jdbc.queryForList("SELECT c.id,c.slug,c.title,c.status,r.id AS run_id,r.starts_at,r.ends_at,r.manual_start,v.mode,v.scoring_system,v.max_team_size,v.contest_format,v.require_fullscreen,"
+        return db.jdbc.queryForList("SELECT c.id,c.slug,c.title,c.status,c.cover_url,c.theme,r.id AS run_id,r.starts_at,r.ends_at,r.manual_start,v.mode,v.scoring_system,v.max_team_size,v.contest_format,v.require_fullscreen,"
                 +"(SELECT count(*) FROM competition_problems p WHERE p.competition_version_id=v.id) AS problem_count,(SELECT count(*) FROM run_entries e WHERE e.run_id=r.id) AS entrant_count "
                 +"FROM competitions c JOIN contest_runs r ON r.competition_id=c.id AND r.kind='OFFICIAL' JOIN competition_versions v ON v.id=r.competition_version_id WHERE c.published_at IS NOT NULL AND c.visibility='PUBLIC' ORDER BY r.manual_start DESC,r.starts_at DESC LIMIT 200");
     }
@@ -48,7 +48,7 @@ public class CompetitionQueries {
     /** A run, its configuration and, once it has started (or for the jury), its problems. */
     public Map<String,Object> run(Actor actor,UUID run) {
         var r=contests.runAccess(actor,run,false);
-        var v=db.one("SELECT c.title,v.description_md,v.rules_md,v.mode,v.duration_seconds,v.scoring_system,v.wrong_attempt_penalty_seconds,v.freeze_before_end_seconds,v.max_team_size,v.contest_format,v.publish_to_practice,v.require_fullscreen FROM competition_versions v JOIN competitions c ON c.id=v.competition_id WHERE v.id=?",r.get("competition_version_id"));
+        var v=db.one("SELECT c.title,c.cover_url,c.theme,v.description_md,v.rules_md,v.mode,v.duration_seconds,v.scoring_system,v.wrong_attempt_penalty_seconds,v.freeze_before_end_seconds,v.max_team_size,v.contest_format,v.publish_to_practice,v.require_fullscreen FROM competition_versions v JOIN competitions c ON c.id=v.competition_id WHERE v.id=?",r.get("competition_version_id"));
         var result=new LinkedHashMap<String,Object>();result.put("run",r);result.put("configuration",v);result.put("serverTime",Instant.now());
         boolean jury=access.jury(actor,(UUID)r.get("competition_id"));
         Instant now=Instant.now(),start=Api.time(r.get("starts_at"));

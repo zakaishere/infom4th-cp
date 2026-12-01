@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { post } from "../api";
 import { navigate, useAction, useAuth, useData, useServerClock } from "../app";
 import Standings, { SCORING_INFO } from "../components/Standings";
+import { themeStyle } from "../contestTheme";
 import { Badge, CONTEST_FORMAT_LABEL, ErrorBox, Field, Loading, Markdown, UserList, clock, formatDuration, when } from "../ui";
 import { runPhase } from "./Home";
 
 export type RunDetail = {
   run: { id: string; competition_id: string; kind: string; status: string; starts_at: string; ends_at: string; manual_start?: boolean; submissions_paused: boolean };
   configuration: { title?: string; description_md: string; rules_md: string; mode: string; duration_seconds: number; scoring_system?: string; wrong_attempt_penalty_seconds?: number; freeze_before_end_seconds?: number; max_team_size?: number;
-    contest_format?: "STANDARD" | "BASIC" | "WARMUP"; publish_to_practice?: boolean; require_fullscreen?: boolean };
+    contest_format?: "STANDARD" | "BASIC" | "WARMUP"; publish_to_practice?: boolean; require_fullscreen?: boolean; cover_url?: string | null; theme?: string | null };
   problems?: { slot: number; label: string; title: string; time_limit_ms: number; memory_limit_mb: number; points?: number | null; release_day?: number; opens_at?: string; released?: boolean }[];
   /** Warmup days still locked: only how many problems each holds, never their titles. */
   upcomingDays?: { day: number; opensAt: string; count: number }[];
@@ -51,19 +52,23 @@ export default function Lobby({ runId }: { runId: string }) {
 
   return (
     <main className="page">
-      <div className="page-head">
-        <div>
+      <div className="lobby-cover" style={themeStyle(cfg.theme)}>
+        {cfg.cover_url && <img src={cfg.cover_url} alt="" loading="lazy" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />}
+        <div className="lobby-cover-scrim" />
+        <div className="lobby-cover-copy">
           <div className="eyebrow">{r.kind === "REHEARSAL" ? "Rehearsal" : `${formatName} contest`} · {cfg.mode === "TEAM" ? "Team" : "Individual"}</div>
           <h1>{cfg.title ?? "Contest lobby"}</h1>
-          {waitingManual
-            ? <p>Registration open · Duration: {formatDuration(cfg.duration_seconds)} · Starts when the organizer opens the contest</p>
-            : <p>{when(r.starts_at)} → {when(r.ends_at)} · {formatDuration(cfg.duration_seconds)}</p>}
-        </div>
-        <div className="stack" style={{ alignItems: "flex-end" }}>
-          {phase.phase === "upcoming" && (waitingManual ? <Badge tone="info">Registration open · Waiting for start</Badge> : <div className="countdown">{clock(phase.ms)}</div>)}
-          {phase.phase === "live" && <Badge tone="ok">LIVE · {clock(phase.ms)} left</Badge>}
-          {phase.phase === "ended" && <Badge>Contest ended</Badge>}
-          {r.submissions_paused && <Badge tone="warn">Submissions paused by organizers</Badge>}
+          <div className="muted small">
+            {waitingManual
+              ? <>Registration open · Duration: {formatDuration(cfg.duration_seconds)} · Starts when the organizer opens the contest</>
+              : <>{when(r.starts_at)} → {when(r.ends_at)} · {formatDuration(cfg.duration_seconds)}</>}
+          </div>
+          <div className="row" style={{ gap: "0.5rem", marginTop: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            {phase.phase === "upcoming" && (waitingManual ? <Badge tone="info">Registration open · Waiting for start</Badge> : <div className="countdown" style={{ margin: 0 }}>{clock(phase.ms)}</div>)}
+            {phase.phase === "live" && <Badge tone="ok">LIVE · {clock(phase.ms)} left</Badge>}
+            {phase.phase === "ended" && <Badge>Contest ended</Badge>}
+            {r.submissions_paused && <Badge tone="warn">Submissions paused by organizers</Badge>}
+          </div>
         </div>
       </div>
 

@@ -20,7 +20,9 @@ public class CompetitionService {
     @Transactional
     public UUID create(Actor actor,Map<String,Object> body) {
         access.organizer(actor);
-        UUID id=db.id("INSERT INTO competitions(slug,title,owner_id) VALUES (?,?,?) RETURNING id",Api.text(body,"slug",120),Api.text(body,"title",255),actor.id());
+        UUID id=db.id("INSERT INTO competitions(slug,title,owner_id,cover_url,theme) VALUES (?,?,?,?,?) RETURNING id",
+                Api.text(body,"slug",120),Api.text(body,"title",255),actor.id(),
+                coverUrl(body.get("coverUrl")),body.containsKey("theme")?contestTheme(body.get("theme")):"aurora");
         String mode=Api.optional(body,"mode","INDIVIDUAL",16);
         Api.require(List.of("INDIVIDUAL","TEAM").contains(mode),HttpStatus.BAD_REQUEST,"Invalid competition mode");
         int size=mode.equals("TEAM")?Api.number(body,"maxTeamSize",3,1,10):1;
@@ -46,6 +48,31 @@ public class CompetitionService {
     static final String WARMUP="WARMUP",BASIC="BASIC";
     static final int DAY=86400,MAX_WARMUP_DAYS=60,MAX_DURATION_SECONDS=60*DAY;
     static final List<String> FORMATS=List.of("STANDARD",BASIC,WARMUP);
+    /** Colour themes offered by the contest builder; the frontend maps each to its palette. */
+    static final List<String> THEMES=List.of("aurora","emerald","violet","amber","rose","ocean","sunset","graphite");
+    /** Settings that form the sealed snapshot and therefore cannot change after publishing. */
+    static final Set<String> CONFIGURATION_FIELDS=Set.of("format","mode","maxTeamSize","durationSeconds","days",
+            "freezeBeforeEndSeconds","publishToPractice","requireFullscreen","scoringSystem","penalizeCompilationErrors",
+            "wrongAttemptPenaltySeconds","languages","registrationOpensAt","registrationClosesAt","rated");
+    /** A cover is a web image URL, never an upload. */
+    static String coverUrl(Object value) {
+        if(value==null)return null;
+        String url=String.valueOf(value).trim();
+        if(url.isEmpty())return null;
+        Api.require(url.length()<=2048 && url.matches("(?i)^https?://\\S+$"),HttpStatus.BAD_REQUEST,"Cover must be an http(s) image URL");
+        return url;
+    }
+    static String contestTheme(Object value) {
+        String theme=String.valueOf(value);
+        Api.require(THEMES.contains(theme),HttpStatus.BAD_REQUEST,"Pick a theme from "+THEMES);
+        return theme;
+    }
+    /** Public text may be as long as a problem statement; blank is allowed. */
+    static String markdown(Map<String,Object> body,String key) {
+        Object value=body.get(key);
+        Api.require(value instanceof String && ((String)value).length()<=262144,HttpStatus.BAD_REQUEST,"Invalid "+key);
+        return (String)value;
+    }
     static String format(Map<String,Object> body) {
         String value=Api.optional(body,"format","STANDARD",16);
         Api.require(FORMATS.contains(value),HttpStatus.BAD_REQUEST,"Format must be one of "+FORMATS);
@@ -61,17 +88,30 @@ public class CompetitionService {
         Api.require(ContestScoring.SYSTEMS.contains(value),HttpStatus.BAD_REQUEST,"Scoring must be one of "+ContestScoring.SYSTEMS);
         return value;
     }
+    /**
+     * Edits a contest before it starts. The name, description, rules, cover and theme stay editable
+     * after publishing, until the official run starts; the sealed configuration does not.
+     */
     @Transactional
     public void edit(Actor actor,UUID competition,Map<String,Object> body) {
         access.competition(actor,competition,false);
         var c=db.one("SELECT status FROM competitions WHERE id=? FOR UPDATE",competition);
-        Api.require(List.of("DRAFT","INTERNAL_TESTING","READY").contains(c.get("status")),HttpStatus.CONFLICT,"Contest configuration is locked");
+        Api.require(List.of("DRAFT","INTERNAL_TESTING","READY","SCHEDULED").contains(c.get("status")),HttpStatus.CONFLICT,"Contest settings are locked once the contest has started");
         var v=version(competition);
-        Api.require(v.get("sealed_at")==null,HttpStatus.CONFLICT,"Clone the snapshot before editing");
+        boolean sealed=v.get("sealed_at")!=null;
+        Api.require(canEditPresentation(v),HttpStatus.CONFLICT,"Contest settings are locked once the contest has started");
+        if(sealed)db.jdbc.queryForList("SELECT set_config('cp.competition_presentation_edit','on',true)");
         if(body.containsKey("title"))db.jdbc.update("UPDATE competitions SET title=? WHERE id=?",Api.text(body,"title",255),competition);
-        if(body.containsKey("rated"))db.jdbc.update("UPDATE competitions SET rated=? WHERE id=?",Boolean.TRUE.equals(body.get("rated")),competition);
+        if(body.containsKey("coverUrl"))db.jdbc.update("UPDATE competitions SET cover_url=? WHERE id=?",coverUrl(body.get("coverUrl")),competition);
+        if(body.containsKey("theme"))db.jdbc.update("UPDATE competitions SET theme=? WHERE id=?",contestTheme(body.get("theme")),competition);
         for(var field:Map.of("description","description_md","rules","rules_md").entrySet())
-            if(body.containsKey(field.getKey()))db.jdbc.update("UPDATE competition_versions SET "+field.getValue()+"=? WHERE id=?",String.valueOf(body.get(field.getKey())),v.get("id"));
+            if(body.containsKey(field.getKey()))db.jdbc.update("UPDATE competition_versions SET "+field.getValue()+"=? WHERE id=?",markdown(body,field.getKey()),v.get("id"));
+        if(sealed) {
+            List<String> locked=body.keySet().stream().filter(CONFIGURATION_FIELDS::contains).sorted().toList();
+            Api.require(locked.isEmpty(),HttpStatus.CONFLICT,"After publishing only the name, description, rules, cover and theme can change ("+String.join(", ",locked)+")");
+            db.audit(actor.id(),"COMPETITION_EDIT","competition",competition,null);return;
+        }
+        if(body.containsKey("rated"))db.jdbc.update("UPDATE competitions SET rated=? WHERE id=?",Boolean.TRUE.equals(body.get("rated")),competition);
         if(body.containsKey("format"))db.jdbc.update("UPDATE competition_versions SET contest_format=? WHERE id=?",format(body),v.get("id"));
         if(body.containsKey("mode")) {
             String mode=Api.text(body,"mode",16);
@@ -109,6 +149,11 @@ public class CompetitionService {
         for(var field:Map.of("registrationOpensAt","registration_opens_at","registrationClosesAt","registration_closes_at").entrySet())
             if(body.containsKey(field.getKey()))db.jdbc.update("UPDATE competition_versions SET "+field.getValue()+"=? WHERE id=?",Timestamp.from(Api.instant(body.get(field.getKey()))),v.get("id"));
         db.audit(actor.id(),"COMPETITION_EDIT","competition",competition,null);
+    }
+    /** A sealed snapshot may still receive new public text until its official run has started. */
+    private boolean canEditPresentation(Map<String,Object> v) {
+        if(v.get("sealed_at")==null)return true;
+        return !db.exists("SELECT EXISTS(SELECT 1 FROM contest_runs r WHERE r.competition_version_id=? AND r.kind='OFFICIAL' AND (r.status<>'PENDING' OR r.starts_at<=now()))",v.get("id"));
     }
     /** Permanently deletes a competition and all of its runs, registrations, entries, and submissions. */
     @Transactional
