@@ -3,6 +3,7 @@ package com.cpplatform.competition;
 import com.cpplatform.common.*;
 import com.cpplatform.identity.*;
 import com.cpplatform.laboratory.LaboratoryService;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.http.HttpStatus;
@@ -12,10 +13,11 @@ import java.sql.Timestamp;
 
 @Service
 public class CompetitionService {
+    public record RunChangedEvent(UUID runId) {}
     private final Database db;private final Permissions access;private final LaboratoryService lab;
-    private final ContestResults results;private final LeaderboardService leaderboard;
-    public CompetitionService(Database db,Permissions access,LaboratoryService lab,@org.springframework.context.annotation.Lazy ContestResults results,LeaderboardService leaderboard){
-        this.db=db;this.access=access;this.lab=lab;this.results=results;this.leaderboard=leaderboard;
+    private final ContestResults results;private final LeaderboardService leaderboard;private final ApplicationEventPublisher events;
+    public CompetitionService(Database db,Permissions access,LaboratoryService lab,@org.springframework.context.annotation.Lazy ContestResults results,LeaderboardService leaderboard,ApplicationEventPublisher events){
+        this.db=db;this.access=access;this.lab=lab;this.results=results;this.leaderboard=leaderboard;this.events=events;
     }
     @Transactional
     public UUID create(Actor actor,Map<String,Object> body) {
@@ -421,12 +423,33 @@ public class CompetitionService {
     @Transactional
     public void control(Actor actor,UUID run,Map<String,Object> body) {
         var r=db.one("SELECT * FROM contest_runs WHERE id=? FOR UPDATE",run);access.competition(actor,(UUID)r.get("competition_id"),false);
+        var v=db.one("SELECT freeze_before_end_seconds FROM competition_versions WHERE id=?",r.get("competition_version_id"));
+        long freezeSeconds=((Number)v.get("freeze_before_end_seconds")).longValue();
+        Instant now=Instant.now(),ends=Api.time(r.get("ends_at"));
+        boolean paused=Boolean.TRUE.equals(r.get("submissions_paused"));
+        boolean alreadyFrozen=freezeSeconds>0 && r.get("final_standings_released_at")==null
+                && (r.get("frozen_at")!=null || !now.isBefore(ends.minusSeconds(freezeSeconds)));
         String action=Api.text(body,"action",32),reason=Api.text(body,"reason",2000);
-        // The run clock is immutable except for these audited organizer actions (see V11).
-        if(List.of("start-now","end-now","extend","end-rehearsal").contains(action))db.jdbc.queryForList("SELECT set_config('cp.run_clock_change','on',true)");
+        // The run clock is immutable except for these audited organizer actions (see V11/V14).
+        if(List.of("start-now","end-now","extend","end-rehearsal","resume").contains(action))db.jdbc.queryForList("SELECT set_config('cp.run_clock_change','on',true)");
         switch(action) {
-            case "pause" -> db.jdbc.update("UPDATE contest_runs SET submissions_paused=true WHERE id=?",run);
-            case "resume" -> db.jdbc.update("UPDATE contest_runs SET submissions_paused=false WHERE id=?",run);
+            case "pause" -> {
+                Api.require("RUNNING".equals(r.get("status")),HttpStatus.CONFLICT,"Only a running contest can be paused");
+                Api.require(!paused,HttpStatus.CONFLICT,"Contest is already paused");
+                Api.require(now.isBefore(ends),HttpStatus.CONFLICT,"The contest has already ended");
+                if(alreadyFrozen && r.get("frozen_at")==null)
+                    db.jdbc.update("UPDATE contest_runs SET frozen_at=ends_at-make_interval(secs=>?) WHERE id=?",freezeSeconds,run);
+                db.jdbc.update("UPDATE contest_runs SET submissions_paused=true,paused_at=now() WHERE id=?",run);
+                db.jdbc.update("INSERT INTO contest_run_pauses(run_id,paused_at) VALUES (?,now())",run);
+            }
+            case "resume" -> {
+                Api.require("RUNNING".equals(r.get("status")),HttpStatus.CONFLICT,"Only a running contest can be resumed");
+                Api.require(paused,HttpStatus.CONFLICT,"Contest is not paused");
+                db.jdbc.update("UPDATE contest_run_pauses SET resumed_at=now() WHERE run_id=? AND resumed_at IS NULL",run);
+                db.jdbc.update("UPDATE contest_runs SET ends_at=CASE WHEN paused_at IS NOT NULL THEN ends_at+(now()-paused_at) ELSE ends_at END,"
+                        +"paused_seconds=paused_seconds+CASE WHEN paused_at IS NOT NULL THEN greatest(0,extract(epoch FROM (now()-paused_at))::integer) ELSE 0 END,"
+                        +"submissions_paused=false,paused_at=NULL WHERE id=?",run);
+            }
             case "start-now" -> {
                 // Starts a scheduled or manual-start contest immediately; it still ends after its configured duration.
                 Api.require("OFFICIAL".equals(r.get("kind")) && "PENDING".equals(r.get("status")),HttpStatus.CONFLICT,"Only a contest that has not started yet can be started now");
@@ -437,20 +460,33 @@ public class CompetitionService {
             }
             case "end-now" -> {
                 Api.require("RUNNING".equals(r.get("status")),HttpStatus.CONFLICT,"The contest is not running");
-                db.jdbc.update("UPDATE contest_runs SET ends_at=now(),status='FINISHED' WHERE id=?",run);
+                if(paused) {
+                    db.jdbc.update("UPDATE contest_run_pauses SET resumed_at=now() WHERE run_id=? AND resumed_at IS NULL",run);
+                }
+                if(freezeSeconds>0 && r.get("frozen_at")==null && r.get("final_standings_released_at")==null) {
+                    if(alreadyFrozen)
+                        db.jdbc.update("UPDATE contest_runs SET frozen_at=ends_at-make_interval(secs=>?) WHERE id=?",freezeSeconds,run);
+                    else
+                        db.jdbc.update("UPDATE contest_runs SET frozen_at=now() WHERE id=?",run);
+                }
+                db.jdbc.update("UPDATE contest_runs SET ends_at=greatest(now(),starts_at+interval '1 second'),status='FINISHED',submissions_paused=false,paused_at=NULL WHERE id=?",run);
                 if("OFFICIAL".equals(r.get("kind")))db.jdbc.update("UPDATE competitions SET status='FINISHED' WHERE id=? AND status='RUNNING'",r.get("competition_id"));
             }
             case "extend" -> {
                 int minutes=Api.number(body,"minutes",0,1,1440);
-                Api.require(!"FINISHED".equals(r.get("status")),HttpStatus.CONFLICT,"The contest has finished");
+                Api.require("RUNNING".equals(r.get("status")),HttpStatus.CONFLICT,"Only a running contest can be extended");
+                Api.require(paused || now.isBefore(ends),HttpStatus.CONFLICT,"The contest has finished");
+                // Latch frozen_at before shifting ends_at so extending during a freeze never unfreezes already-frozen submissions.
+                if(alreadyFrozen && r.get("frozen_at")==null)
+                    db.jdbc.update("UPDATE contest_runs SET frozen_at=ends_at-make_interval(secs=>?) WHERE id=?",freezeSeconds,run);
                 db.jdbc.update("UPDATE contest_runs SET ends_at=ends_at+make_interval(mins=>?) WHERE id=?",minutes,run);
             }
             case "end-rehearsal" -> {
                 Api.require("REHEARSAL".equals(r.get("kind")),HttpStatus.CONFLICT,"Only rehearsals may be ended early");
-                db.jdbc.update("UPDATE contest_runs SET ends_at=least(ends_at,greatest(now(),starts_at+interval '1 second')),status='FINISHED' WHERE id=?",run);
+                db.jdbc.update("UPDATE contest_runs SET ends_at=least(ends_at,greatest(now(),starts_at+interval '1 second')),status='FINISHED',submissions_paused=false,paused_at=NULL WHERE id=?",run);
             }
             case "release-standings" -> {
-                Api.require(!Instant.now().isBefore(Api.time(r.get("ends_at"))) || "FINISHED".equals(r.get("status")),HttpStatus.CONFLICT,"Contest has not ended");
+                Api.require(!now.isBefore(ends) || "FINISHED".equals(r.get("status")),HttpStatus.CONFLICT,"Contest has not ended");
                 db.jdbc.update("UPDATE contest_runs SET final_standings_released_at=now() WHERE id=?",run);
             }
             default -> throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST,"Unknown action");
@@ -458,13 +494,14 @@ public class CompetitionService {
         // Open arenas reload the run at once instead of showing the old clock until their next refresh.
         db.jdbc.update("INSERT INTO run_events(run_id,kind) VALUES (?,'RUN_UPDATED')",run);
         db.audit(actor.id(),"RUN_"+action.toUpperCase(Locale.ROOT),"run",run,reason);
+        events.publishEvent(new RunChangedEvent(run));
     }
     @Transactional
     public void tick() {
         db.jdbc.update("UPDATE contest_runs SET status='RUNNING' WHERE status='PENDING' AND NOT manual_start AND starts_at<=now() AND ends_at>now()");
-        db.jdbc.update("UPDATE contest_runs SET status='FINISHED' WHERE status IN ('PENDING','RUNNING') AND NOT manual_start AND ends_at<=now()");
+        db.jdbc.update("UPDATE contest_runs SET status='FINISHED' WHERE status IN ('PENDING','RUNNING') AND NOT manual_start AND NOT submissions_paused AND ends_at<=now()");
         db.jdbc.update("UPDATE competitions c SET status='RUNNING' WHERE c.status='SCHEDULED' AND EXISTS(SELECT 1 FROM contest_runs r WHERE r.competition_id=c.id AND r.kind='OFFICIAL' AND NOT r.manual_start AND r.starts_at<=now())");
-        db.jdbc.update("UPDATE competitions c SET status='FINISHED' WHERE c.status='RUNNING' AND EXISTS(SELECT 1 FROM contest_runs r WHERE r.competition_id=c.id AND r.kind='OFFICIAL' AND r.ends_at<=now())");
+        db.jdbc.update("UPDATE competitions c SET status='FINISHED' WHERE c.status='RUNNING' AND EXISTS(SELECT 1 FROM contest_runs r WHERE r.competition_id=c.id AND r.kind='OFFICIAL' AND NOT r.submissions_paused AND r.ends_at<=now())");
         publishFinishedToPractice();
     }
     /**

@@ -27,14 +27,14 @@ public class AuthController {
     @ResponseStatus(HttpStatus.CREATED)
     Object register(@RequestBody Map<String,Object> body,HttpServletRequest request) {
         Api.require(!(oidc.enabled() || idp.enabled()),HttpStatus.FORBIDDEN,"Public registration is disabled. Create an InfoM4th account on the website, or ask an admin to create a non InfoM4th account.");
-        limits.check("register:"+request.getRemoteAddr(),250,3600);
+        limits.check("register:"+request.getRemoteAddr(),500,3600);
         Map<String,Object> issued = auth.register(body);
         establishSession(request, (UUID) issued.get("userId"));
         return issued;
     }
     @PostMapping("/api/auth/login")
     Object login(@RequestBody Map<String,Object> body,HttpServletRequest request) {
-        limits.check("login-ip:"+request.getRemoteAddr(),120,60);
+        limits.check("login-ip:"+request.getRemoteAddr(),600,60);
         limits.check("login-user:"+AuthService.email(body),10,60);
         Map<String,Object> issued = auth.login(body);
         establishSession(request, (UUID) issued.get("userId"));
@@ -43,7 +43,7 @@ public class AuthController {
     /** Legacy delegated sign-in (retained for backward compatibility with existing tests while ROPC is deprecated). */
     @PostMapping("/api/auth/infom4th")
     Object loginInfom4th(@RequestBody Map<String,Object> body,HttpServletRequest request) {
-        limits.check("login-ip:"+request.getRemoteAddr(),120,60);
+        limits.check("login-ip:"+request.getRemoteAddr(),600,60);
         String email=AuthService.email(body);
         limits.check("login-user:"+email,10,60);
         InfoM4thAuthService.Identity identity=idp.exchangeAndVerify(email,Api.text(body,"password",200));
@@ -53,7 +53,7 @@ public class AuthController {
     }
     @PostMapping("/api/auth/refresh")
     Object refresh(@RequestBody Map<String,Object> body,HttpServletRequest request) {
-        limits.check("refresh:"+request.getRemoteAddr(),120,60);
+        limits.check("refresh:"+request.getRemoteAddr(),600,60);
         return auth.refresh(Api.text(body,"refreshToken",100)).orElseThrow(()->new org.springframework.web.server.ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid refresh token"));
     }
     @PostMapping("/api/auth/logout")
@@ -70,12 +70,15 @@ public class AuthController {
     }
     @PostMapping("/api/auth/forgot-password")
     Object forgot(@RequestBody Map<String,Object> body,HttpServletRequest request) {
-        limits.check("forgot:"+request.getRemoteAddr(),5,900);auth.forgot(AuthService.email(body));
+        String email=AuthService.email(body);
+        limits.check("forgot-user:"+email,5,900);
+        limits.check("forgot:"+request.getRemoteAddr(),60,900);
+        auth.forgot(email);
         return Map.of("message","If the account exists, a reset email will be sent");
     }
     @PostMapping("/api/auth/reset-password")
     Object reset(@RequestBody Map<String,Object> body,HttpServletRequest request) {
-        limits.check("reset:"+request.getRemoteAddr(),10,900);
+        limits.check("reset:"+request.getRemoteAddr(),60,900);
         auth.reset(Api.text(body,"token",100),AuthService.password(body));return Map.of("ok",true);
     }
     @PostMapping("/api/me/password")
@@ -89,7 +92,9 @@ public class AuthController {
 
     private void establishSession(HttpServletRequest request, UUID userId) {
         if (userId == null) return;
-        HttpSession session = request.getSession(true);
+        HttpSession existing = request.getSession(false);
+        HttpSession session = existing != null ? existing : request.getSession(true);
+        if (existing != null) request.changeSessionId();
         session.setAttribute(OidcSupport.SESSION_USER_ID, userId);
     }
 }

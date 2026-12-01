@@ -40,7 +40,7 @@ function readCookie(name: string): string | null {
   return null;
 }
 
-type Options = { body?: unknown; idempotencyKey?: string; anonymous?: boolean; signal?: AbortSignal };
+type Options = { body?: unknown; idempotencyKey?: string; anonymous?: boolean; signal?: AbortSignal; timeoutMs?: number };
 
 export async function api<T = any>(method: string, path: string, options: Options = {}): Promise<T> {
   const send = async (token: string | null) => {
@@ -52,15 +52,30 @@ export async function api<T = any>(method: string, path: string, options: Option
       if (xsrf) headers["X-XSRF-TOKEN"] = xsrf;
     }
     if (token) headers["Authorization"] = "Bearer " + token;
-    const response = await fetch(path, {
-      method,
-      credentials: "include",
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      signal: options.signal,
-    });
-    const text = response.status === 204 ? "" : await response.text();
-    return { response, data: (text ? safeJson(text) : undefined) as T | undefined };
+    const timeoutController = new AbortController();
+    const timeoutId = setTimeout(() => timeoutController.abort(), options.timeoutMs ?? 15000);
+    const onExternalAbort = () => timeoutController.abort();
+    options.signal?.addEventListener("abort", onExternalAbort, { once: true });
+    const sentMono = performance.now();
+    try {
+      const response = await fetch(path, {
+        method,
+        credentials: "include",
+        headers,
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        signal: timeoutController.signal,
+      });
+      const receivedMono = performance.now();
+      const text = response.status === 204 ? "" : await response.text();
+      const parsed = (text ? safeJson(text) : undefined) as T | undefined;
+      if (response.ok && parsed && typeof parsed === "object" && "serverTime" in parsed) {
+        observeServerTime((parsed as { serverTime?: unknown }).serverTime, sentMono, receivedMono);
+      }
+      return { response, data: parsed };
+    } finally {
+      clearTimeout(timeoutId);
+      options.signal?.removeEventListener("abort", onExternalAbort);
+    }
   };
 
   // Anonymous endpoints (login/register/password reset) must never inherit a stale token.
@@ -74,7 +89,10 @@ export async function api<T = any>(method: string, path: string, options: Option
   }
   const { response, data } = result;
   if (!response.ok) {
-    if (response.status === 401) accessToken = null;
+    if (response.status === 401) {
+      accessToken = null;
+      if (!options.anonymous && path !== "/api/me") notifySessionChange();
+    }
     const message = (data && typeof data === "object" && "error" in data && String(data.error)) || statusText(response.status);
     throw new ApiError(response.status, message);
   }
@@ -222,6 +240,8 @@ export async function logout() {
 
 // ---------- Server clock ----------
 let clockBase = Date.now() - performance.now();
+let clockSynced = false;
+let syncInFlight: Promise<void> | null = null;
 let zone = "UTC";
 
 export function serverNow() {
@@ -232,24 +252,55 @@ export function displayTimeZone() {
   return zone;
 }
 
-export async function syncServerClock() {
-  let fastest = Infinity;
-  for (let i = 0; i < 3; i++) {
-    try {
-      const sent = performance.now();
-      const response = await fetch("/api/time", { cache: "no-store" });
-      if (!response.ok) continue;
-      const body = await response.json();
-      const received = performance.now();
-      if (received - sent < fastest) {
-        fastest = received - sent;
-        clockBase = body.serverTime - (sent + received) / 2;
-        zone = body.timeZone;
-      }
-    } catch {
-      /* offline */
-    }
+/** Piggyback clock correction on low-RTT API responses that include serverTime. */
+function observeServerTime(raw: unknown, sentMono: number, receivedMono: number) {
+  const rtt = receivedMono - sentMono;
+  if (rtt < 0 || rtt > 500) return;
+  const ms = typeof raw === "number" ? raw : typeof raw === "string" ? Date.parse(raw) : NaN;
+  if (!Number.isFinite(ms)) return;
+  const estimate = ms - (sentMono + receivedMono) / 2;
+  // Apply immediately if never synced or if drift exceeds 500ms (e.g. after sleep/wake).
+  if (!clockSynced || Math.abs(estimate - clockBase) > 500) {
+    clockBase = estimate;
+    clockSynced = true;
   }
+}
+
+export function syncServerClock(): Promise<void> {
+  if (syncInFlight) return syncInFlight;
+  syncInFlight = (async () => {
+    let fastest = Infinity;
+    let updated = false;
+    for (let i = 0; i < 3; i++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3000);
+      try {
+        const sent = performance.now();
+        const response = await fetch("/api/time", { cache: "no-store", signal: controller.signal });
+        if (!response.ok) continue;
+        const body = await response.json();
+        const received = performance.now();
+        const rtt = received - sent;
+        if (rtt < fastest && rtt < 3000) {
+          fastest = rtt;
+          clockBase = body.serverTime - (sent + received) / 2;
+          zone = body.timeZone;
+          clockSynced = true;
+          updated = true;
+        }
+      } catch {
+        /* offline or timed out */
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    if (!updated && !clockSynced) {
+      setTimeout(() => { if (!clockSynced) syncServerClock(); }, 3000);
+    }
+  })().finally(() => {
+    syncInFlight = null;
+  });
+  return syncInFlight;
 }
 
 export const get = <T = any>(path: string, signal?: AbortSignal) => api<T>("GET", path, signal ? { signal } : {});

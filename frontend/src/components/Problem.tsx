@@ -299,8 +299,12 @@ export function TestCases({ cases, compileError }: { cases: NonNullable<Submissi
 }
 
 export function SubmissionModal({ id, onClose }: { id: string; onClose: () => void }) {
-  const detail = useData<SubmissionDetail>("/api/submissions/" + id, 3000);
+  const [pollMs, setPollMs] = useState(3000);
+  const detail = useData<SubmissionDetail>("/api/submissions/" + id, pollMs);
   const latest = detail.data?.judging[0];
+  useEffect(() => {
+    if (latest && (latest.status === "COMPLETED" || latest.status === "FAILED")) setPollMs(0);
+  }, [latest]);
   return (
     <Modal title="Submission" onClose={onClose}>
       {!detail.data ? (detail.error ? <ErrorBox error={detail.error} /> : <Loading />) : (

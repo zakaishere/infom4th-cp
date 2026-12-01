@@ -232,7 +232,15 @@ def run_claimed(job_id, claimed, api, worker, runner):
         if lost.is_set():
             raise InfrastructureError("Lease lost before completion")
         result.update({"workerId": worker, "leaseToken": lease})
-        api.post("/jobs/"+job_id+"/complete", result)
+        for attempt in range(3):
+            try:
+                api.post("/jobs/"+job_id+"/complete", result)
+                break
+            except Exception as exc:
+                status = getattr(exc, "code", None)
+                if attempt == 2 or (isinstance(status, int) and 400 <= status < 500):
+                    raise
+                time.sleep(1.0 * (attempt + 1))
     finally:
         done.set()
         renewer.join(timeout=2)

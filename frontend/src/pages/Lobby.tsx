@@ -7,7 +7,7 @@ import { Badge, CONTEST_FORMAT_LABEL, ErrorBox, Field, Loading, Markdown, UserLi
 import { runPhase } from "./Home";
 
 export type RunDetail = {
-  run: { id: string; competition_id: string; kind: string; status: string; starts_at: string; ends_at: string; manual_start?: boolean; submissions_paused: boolean };
+  run: { id: string; competition_id: string; kind: string; status: string; starts_at: string; ends_at: string; manual_start?: boolean; submissions_paused: boolean; paused_at?: string | null; paused_seconds?: number };
   configuration: { title?: string; description_md: string; rules_md: string; mode: string; duration_seconds: number; scoring_system?: string; wrong_attempt_penalty_seconds?: number; freeze_before_end_seconds?: number; max_team_size?: number;
     contest_format?: "STANDARD" | "BASIC" | "WARMUP"; publish_to_practice?: boolean; require_fullscreen?: boolean; cover_url?: string | null; theme?: string | null };
   problems?: { slot: number; label: string; title: string; time_limit_ms: number; memory_limit_mb: number; points?: number | null; release_day?: number; opens_at?: string; released?: boolean }[];

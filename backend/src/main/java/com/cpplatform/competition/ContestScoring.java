@@ -11,6 +11,7 @@ import java.util.*;
 public final class ContestScoring {
     public static final List<String> SYSTEMS=List.of("ICPC","IOI","CODEFORCES","ATCODER");
     public record Submission(UUID id,UUID entry,int slot,Instant submitted,String verdict,int passed,int total) {}
+    public record PauseInterval(Instant pausedAt,Instant resumedAt) {}
     public record Cell(int slot,boolean solved,int attempts,long solveSeconds,boolean frozen,double score) {}
     public record Row(int rank,UUID entry,int solved,double score,Long penaltySeconds,List<Cell> problems) {}
     public record Stat(int slot,int solved,int tried) {}
@@ -29,6 +30,24 @@ public final class ContestScoring {
 
     public static Board calculate(String system,List<UUID> entries,List<Integer> slots,Map<Integer,Integer> configuredPoints,
                                   List<Submission> submissions,Instant starts,Instant freeze,long wrongPenalty,boolean penalizeCE) {
+        return calculate(system,entries,slots,configuredPoints,submissions,starts,freeze,wrongPenalty,penalizeCE,List.of());
+    }
+
+    public static long effectiveSeconds(Instant starts,Instant submitted,List<PauseInterval> pauses) {
+        long elapsed=Duration.between(starts,submitted).getSeconds();
+        if(elapsed<=0 || pauses==null || pauses.isEmpty())return Math.max(0,elapsed);
+        long paused=0;
+        for(PauseInterval p:pauses) {
+            Instant from=p.pausedAt().isBefore(starts)?starts:p.pausedAt();
+            Instant end=p.resumedAt()==null || p.resumedAt().isAfter(submitted)?submitted:p.resumedAt();
+            if(end.isAfter(from))paused+=Duration.between(from,end).getSeconds();
+        }
+        return Math.max(0,elapsed-paused);
+    }
+
+    public static Board calculate(String system,List<UUID> entries,List<Integer> slots,Map<Integer,Integer> configuredPoints,
+                                  List<Submission> submissions,Instant starts,Instant freeze,long wrongPenalty,boolean penalizeCE,
+                                  List<PauseInterval> pauses) {
         Map<Integer,Integer> points=new LinkedHashMap<>();
         for(int i=0;i<slots.size();i++)points.put(slots.get(i),configuredPoints.getOrDefault(slots.get(i),defaultPoints(system,i)));
         Map<UUID,Map<Integer,List<Submission>>> grouped=new HashMap<>();
@@ -45,7 +64,7 @@ public final class ContestScoring {
                 for(Submission s:ordered) {
                     if(freeze!=null && !s.submitted.isBefore(freeze)){frozen=true;continue;}
                     if(s.verdict==null || s.verdict.equals("JUDGE_ERROR"))continue;
-                    long seconds=Math.max(0,Duration.between(starts,s.submitted).getSeconds());
+                    long seconds=effectiveSeconds(starts,s.submitted,pauses);
                     if(system.equals("IOI")) {
                         attempts++;
                         double value=s.verdict.equals("COMPILATION_ERROR") || s.total<=0?0:Math.round(100.0*p*s.passed/s.total)/100.0;
