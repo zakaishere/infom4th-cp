@@ -18,10 +18,10 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 const CONTROL_TEXT: Record<string, { title: string; description?: string }> = {
-  pause: { title: "Pause submissions", description: "New submissions are refused; queued submissions keep judging. The contest clock does not stop." },
-  resume: { title: "Resume submissions" },
+  pause: { title: "Pause contest", description: "Stops the contest clock and refuses new submissions. Resuming shifts the end time forward by the paused duration and excludes pause time from penalties." },
+  resume: { title: "Resume contest", description: "Resumes submissions and shifts the contest end time forward by the exact duration it was paused." },
   "start-now": { title: "Start contest now", description: "The contest opens immediately and ends after its configured duration. Registered entrants see the problems at once." },
-  extend: { title: "Add 10 minutes", description: "The end time moves 10 minutes later for everyone." },
+  extend: { title: "Extend contest time", description: "Moves the end time later for everyone. If the scoreboard is already frozen, it stays frozen." },
   "end-now": { title: "End the contest now", description: "Submissions stop immediately and the contest is marked finished. This cannot be undone." },
   "end-rehearsal": { title: "End rehearsal" },
   "release-standings": { title: "Release final standings", description: "Unfreezes the public scoreboard so everyone sees the final results. Public contests then count for Sigma, ratings and profiles." },
@@ -141,7 +141,7 @@ export function ContestList() {
                       <a className={"btn small" + (c.status === "RUNNING" || c.status === "SCHEDULED" ? " primary" : "")} href={"#/admin/contests/" + c.id}>
                         {c.status === "RUNNING" ? "Monitor" : "Manage"}
                       </a>
-                      <button type="button" className="small danger ghost" onClick={() => setDeleting(c)}>Delete</button>
+                      <button type="button" className="small danger ghost" disabled={c.status === "RUNNING"} title={c.status === "RUNNING" ? "End the contest before deleting it" : undefined} onClick={() => setDeleting(c)}>Delete</button>
                     </div>
                   </td>
                 </tr>
@@ -169,7 +169,7 @@ export function ContestList() {
   );
 }
 
-type Run = { id: string; kind: string; status: string; starts_at: string; ends_at: string; manual_start?: boolean; submissions_paused: boolean; final_standings_released_at: string | null };
+type Run = { id: string; kind: string; status: string; starts_at: string; ends_at: string; manual_start?: boolean; submissions_paused: boolean; paused_at?: string | null; paused_seconds?: number; final_standings_released_at: string | null };
 type Detail = Competition & {
   rated: boolean;
   version: { id: string; sealed_at: string | null; duration_seconds: number; mode: string; description_md: string; rules_md: string; freeze_before_end_seconds: number; wrong_attempt_penalty_seconds: number;
@@ -277,7 +277,7 @@ export function ContestDetail({ id }: { id: string }) {
               Clone configuration to edit
             </button>
           )}
-          <button type="button" className="small danger" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete contest</button>
+          <button type="button" className="small danger" disabled={busy || c.status === "RUNNING"} title={c.status === "RUNNING" ? "End the contest before deleting it" : undefined} onClick={() => setConfirmDelete(true)}>Delete contest</button>
         </div>
       </div>
 
@@ -843,9 +843,10 @@ function RunMonitor({ run: r, problems, onChanged, holdsResults }: { run: Run; p
   const subs = useData<JurySubmission[]>("/api/manage/runs/" + r.id + "/submissions", 3000);
   const clar = useData<Clarification[]>("/api/runs/" + r.id + "/clarifications", 5000);
   const now = useServerClock();
-  const phase = runPhase(now, r.starts_at, r.ends_at);
+  const phase = runPhase(now, r.starts_at, r.ends_at, r.status, r.submissions_paused ? r.paused_at : null);
   const labels = Object.fromEntries(problems.map((p) => [p.slot, p.label]));
   const [control, setControl] = useState<string | null>(null);
+  const [extendMinutes, setExtendMinutes] = useState(10);
   const [rejudge, setRejudge] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -862,12 +863,17 @@ function RunMonitor({ run: r, problems, onChanged, holdsResults }: { run: Run; p
           <span className="eyebrow">{r.kind === "OFFICIAL" ? "Official contest" : "Rehearsal"} · {phase.phase === "live" ? "live" : phase.phase === "upcoming" ? (r.manual_start ? "registration open" : "starts in") : "finished"}</span>
           <span className="row">{phase.phase === "live" && <LiveDot />}<span className="clock">{phase.phase === "ended" ? "Ended" : r.manual_start && phase.phase === "upcoming" ? "Waiting for Start" : clock(phase.ms)}</span></span>
         </div>
-        {r.submissions_paused && <Badge tone="warn">Submissions paused</Badge>}
+        {r.submissions_paused && <Badge tone="warn">Contest paused</Badge>}
         {r.final_standings_released_at && <Badge tone="ok">Final standings released</Badge>}
         <span className="spacer" />
         {phase.phase === "upcoming" && r.kind === "OFFICIAL" && <button className="primary" onClick={() => setControl("start-now")}>Start now</button>}
-        {phase.phase !== "ended" && (r.submissions_paused ? <button onClick={() => setControl("resume")}>Resume submissions</button> : phase.phase === "live" && <button className="danger" onClick={() => setControl("pause")}>Pause submissions</button>)}
-        {phase.phase !== "ended" && <button onClick={() => setControl("extend")}>+10 min</button>}
+        {phase.phase === "live" && (r.submissions_paused ? <button className="primary" onClick={() => setControl("resume")}>Resume contest</button> : <button className="danger" onClick={() => setControl("pause")}>Pause contest</button>)}
+        {phase.phase === "live" && (
+          <div className="row" style={{ gap: "0.3rem", flexWrap: "nowrap" }}>
+            <input type="number" min={1} max={1440} value={extendMinutes} onChange={(e) => setExtendMinutes(Math.max(1, Math.min(1440, Number(e.target.value) || 1)))} style={{ width: 64 }} aria-label="Minutes to extend" />
+            <button onClick={() => setControl("extend")}>+{extendMinutes} min</button>
+          </div>
+        )}
         {phase.phase === "live" && r.kind === "OFFICIAL" && <button className="danger" onClick={() => setControl("end-now")}>End now</button>}
         {r.kind === "REHEARSAL" && r.status !== "FINISHED" && <button onClick={() => setControl("end-rehearsal")}>End rehearsal</button>}
         {phase.phase === "ended" && !r.final_standings_released_at && <button className="primary" onClick={() => setControl("release-standings")}>Release final standings</button>}
@@ -950,10 +956,10 @@ function RunMonitor({ run: r, problems, onChanged, holdsResults }: { run: Run; p
           </form>
         )}
         {control && (
-          <ReasonDialog title={CONTROL_TEXT[control]?.title ?? control} confirm={CONTROL_TEXT[control]?.title}
+          <ReasonDialog title={control === "extend" ? `Extend contest by ${extendMinutes} min` : (CONTROL_TEXT[control]?.title ?? control)} confirm={control === "extend" ? `Add ${extendMinutes} min` : CONTROL_TEXT[control]?.title}
             danger={control === "pause" || control === "end-now"} onClose={() => setControl(null)}
             description={CONTROL_TEXT[control]?.description}
-            onSubmit={(reason) => run(async () => { await post("/api/manage/runs/" + r.id + "/control", control === "extend" ? { action: control, reason, minutes: 10 } : { action: control, reason }); setControl(null); onChanged(); }, "Done")} />
+            onSubmit={(reason) => run(async () => { await post("/api/manage/runs/" + r.id + "/control", control === "extend" ? { action: control, reason, minutes: extendMinutes } : { action: control, reason }); setControl(null); onChanged(); }, "Done")} />
         )}
         {rejudge && (
           <ReasonDialog title="Rejudge submission" confirm="Rejudge" onClose={() => setRejudge(null)}

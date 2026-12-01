@@ -111,12 +111,15 @@ export function useData<T>(path: string | null, intervalMs = 0) {
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(path !== null);
   const reqId = useRef(0);
+  const inFlightRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
-  const reload = useCallback(async () => {
+  const fetchNow = useCallback(async (fromPoll: boolean) => {
     if (!path) return;
-    controllerRef.current?.abort();
+    if (fromPoll && inFlightRef.current) return;
+    if (!fromPoll) controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
+    inFlightRef.current = true;
     const id = ++reqId.current;
     try {
       const next = await get<T>(path, controller.signal);
@@ -127,30 +130,44 @@ export function useData<T>(path: string | null, intervalMs = 0) {
       if (id !== reqId.current || (e instanceof DOMException && e.name === "AbortError")) return;
       setError(e instanceof ApiError ? e : new ApiError(0, "Network error; retrying"));
     } finally {
-      if (id === reqId.current) setLoading(false);
+      if (id === reqId.current) {
+        inFlightRef.current = false;
+        setLoading(false);
+      }
     }
   }, [path]);
+  const reload = useCallback(() => fetchNow(false), [fetchNow]);
   useEffect(() => {
     setLoading(path !== null);
     setData(undefined);
     setError(null);
-    reload();
-    if (!intervalMs || !path) {
-      return () => {
-        reqId.current++;
-        controllerRef.current?.abort();
-      };
-    }
-    // Pause polling while the tab is hidden to spare the API during large contests.
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") reload();
-    }, intervalMs);
+    inFlightRef.current = false;
+    fetchNow(false);
     return () => {
-      clearInterval(timer);
       reqId.current++;
+      inFlightRef.current = false;
       controllerRef.current?.abort();
     };
-  }, [path, intervalMs, reload]);
+  }, [path, fetchNow]);
+  useEffect(() => {
+    if (!intervalMs || !path) return;
+    // Pause polling while the tab is hidden to spare the API during large contests,
+    // and refresh once (with slight jitter) when returning to the tab.
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") fetchNow(true);
+    }, intervalMs);
+    let focusTimer: number | undefined;
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      focusTimer = window.setTimeout(() => fetchNow(true), Math.random() * 400);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      if (focusTimer !== undefined) clearTimeout(focusTimer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [path, intervalMs, fetchNow]);
   return { data, error, loading, reload, setData };
 }
 
@@ -182,7 +199,14 @@ export function useAction() {
 export function useServerClock() {
   const [now, setNow] = useState(serverNow);
   useEffect(() => {
-    const timer = setInterval(() => setNow(serverNow()), 250);
+    let lastWall = Date.now(), lastMono = performance.now();
+    const timer = setInterval(() => {
+      const wall = Date.now(), mono = performance.now();
+      // Detect OS sleep/hibernate where performance.now() paused without firing visibilitychange.
+      if (Math.abs((wall - lastWall) - (mono - lastMono)) > 2000) syncServerClock();
+      lastWall = wall; lastMono = mono;
+      setNow(serverNow());
+    }, 250);
     return () => clearInterval(timer);
   }, []);
   return now;
@@ -190,9 +214,9 @@ export function useServerClock() {
 
 /** Keeps the shared clock accurate, including after a laptop wakes from sleep. */
 export function keepServerClockSynced() {
-  setInterval(syncServerClock, 60000);
+  setInterval(() => { if (document.visibilityState === "visible") syncServerClock(); }, 60000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncServerClock(); });
-  window.addEventListener("online", syncServerClock);
+  window.addEventListener("online", () => { syncServerClock(); });
 }
 
 // ---------- Theme ----------

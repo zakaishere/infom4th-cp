@@ -80,7 +80,8 @@ export default function Arena({ runId }: { runId: string }) {
 
   const r = detail.data?.run;
   const start = r ? new Date(r.starts_at).getTime() : 0, end = r ? new Date(r.ends_at).getTime() : 0;
-  const phase = !r ? "loading" : now < start ? "upcoming" : now < end && r.status !== "FINISHED" ? "live" : "ended";
+  const pausedAt = r?.submissions_paused && r.paused_at ? new Date(r.paused_at).getTime() : null;
+  const phase = !r ? "loading" : r.status === "FINISHED" || r.status === "ARCHIVED" ? "ended" : pausedAt !== null ? "live" : now < start ? "upcoming" : now < end ? "live" : "ended";
   const entry = mine.data?.find((m) => m.run_id === runId);
   const isTeam = detail.data?.configuration.mode === "TEAM";
   const scoring = (detail.data?.configuration.scoring_system ?? "ICPC") as keyof typeof SCORING_INFO;
@@ -144,8 +145,9 @@ export default function Arena({ runId }: { runId: string }) {
 
   const announcements = useData<Announcement[]>(phase === "loading" ? null : "/api/runs/" + runId + "/announcements");
   const clarifications = useData<Clarification[]>(phase === "loading" ? null : "/api/runs/" + runId + "/clarifications");
+  const isLoaded = phase !== "loading";
   useEffect(() => {
-    if (phase === "loading") return;
+    if (!isLoaded) return;
     let cancelled = false, cursor = 0, first = true, inFlight = false;
     const poll = async () => {
       if (inFlight) return;
@@ -167,7 +169,7 @@ export default function Arena({ runId }: { runId: string }) {
     poll();
     const timer = setInterval(() => { if (document.visibilityState === "visible") poll(); }, 4000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [phase, runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isLoaded, runId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const status = useMemo(() => {
     const result: Record<number, Status> = {};
@@ -184,7 +186,7 @@ export default function Arena({ runId }: { runId: string }) {
 
   if (detail.loading) return <Loading label="Opening the arena…" />;
   if (!detail.data || !r) return <main className="page"><ErrorBox error={detail.error} /><a href="#/">Back</a></main>;
-  const remaining = end - now;
+  const remaining = Math.max(0, end - (pausedAt ?? now));
   const problemList = detail.data.problems ?? [];
   const totalDays = Math.max(1, Math.round(detail.data.configuration.duration_seconds / 86400));
   const upcomingDays = detail.data.upcomingDays ?? [];
@@ -209,11 +211,11 @@ export default function Arena({ runId }: { runId: string }) {
           <span className="small" style={{ color: "#9fc6d1" }}>{entry ? (isTeam ? `Team ${entry.entry_name} · ${entry.members}` : entry.entry_name) : organizer ? "Jury preview — you are not competing" : "Spectator"}</span>
         </div>
         {r.kind === "REHEARSAL" && <Badge tone="warn">Rehearsal</Badge>}
-        {r.submissions_paused && <Badge tone="warn">Submissions paused</Badge>}
+        {r.submissions_paused && <Badge tone="warn">Contest paused</Badge>}
         {fullscreen.denied && !fullscreen.active && fullscreenRequired && <Badge tone="warn">Full screen blocked by this browser</Badge>}
         {staggeredWarmup && phase !== "upcoming" && <Badge tone="info">Day {Math.min(totalDays, Math.floor((Math.min(now, end - 1) - start) / 86_400_000) + 1)} of {totalDays}</Badge>}
         <div className="spacer" />
-        {phase === "live" && <span className={"clock" + (remaining < 15 * 60_000 ? " low" : "")} title="Time remaining (server clock)">{clock(remaining)}</span>}
+        {phase === "live" && <span className={"clock" + (remaining < 15 * 60_000 ? " low" : "")} title="Time remaining (server clock)">{clock(remaining)}{r.submissions_paused ? " (paused)" : ""}</span>}
         {phase === "ended" && <span className="clock">Contest over</span>}
         <div className="spacer" />
         {phase !== "upcoming" && <span className="small">{scoring === "ICPC" ? `${solvedCount}/${problemList.length} solved` : `${myRow ? Number(myRow.score.toFixed(2)) : 0} points`}{myRow ? ` · rank ${myRow.rank}` : ""}</span>}
@@ -337,7 +339,7 @@ export default function Arena({ runId }: { runId: string }) {
           )}
 
           {view.kind === "submissions" && <section className="arena-page"><SubmissionTable rows={submissions.data ?? []} labels={labels} onOpen={setOpenSubmission} showAuthor={isTeam} /></section>}
-          {view.kind === "scoreboard" && <section className="arena-page"><Standings runId={runId} me={entry?.entry_id} /></section>}
+          {view.kind === "scoreboard" && <section className="arena-page"><Standings runId={runId} me={entry?.entry_id} externalBoard={board} /></section>}
           {view.kind === "questions" && (
             <section className="arena-page">
               <Questions runId={runId} labels={labels} slot={null} canAsk={phase === "live" && Boolean(entry)}

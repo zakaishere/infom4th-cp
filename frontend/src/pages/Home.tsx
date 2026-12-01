@@ -12,8 +12,10 @@ type Competition = {
 };
 type MyRun = { run_id: string; kind: string; status: string; starts_at: string; ends_at: string; manual_start?: boolean; title: string; competition_id: string; submissions_paused: boolean; contest_format?: ContestFormat; entry_name?: string; members?: string | null; team_id?: string | null };
 
-export function runPhase(now: number, start: string, end: string) {
+export function runPhase(now: number, start: string, end: string, status?: string, pausedAt?: string | null) {
+  if (status === "FINISHED" || status === "ARCHIVED") return { phase: "ended" as const, ms: 0 };
   const s = new Date(start).getTime(), e = new Date(end).getTime();
+  if (pausedAt) return { phase: "live" as const, ms: Math.max(0, e - new Date(pausedAt).getTime()) };
   if (now < s) return { phase: "upcoming" as const, ms: s - now };
   if (now < e) return { phase: "live" as const, ms: e - now };
   return { phase: "ended" as const, ms: 0 };

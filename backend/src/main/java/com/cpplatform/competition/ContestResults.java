@@ -65,7 +65,8 @@ public class ContestResults {
         Instant starts=Api.time(r.get("starts_at")),ends=Api.time(r.get("ends_at"));
         long freeze=((Number)r.get("freeze_before_end_seconds")).longValue();
         var finalBoard=standings.board(input,starts,null);
-        var frozenBoard=freeze>0?standings.board(input,starts,ends.minusSeconds(freeze)):null;
+        Instant freezeAt=r.get("frozen_at")!=null?Api.time(r.get("frozen_at")):(freeze>0?ends.minusSeconds(freeze):null);
+        var frozenBoard=freezeAt!=null?standings.board(input,starts,freezeAt):null;
         db.jdbc.update("DELETE FROM contest_results WHERE run_id=?",run);
         db.jdbc.update("INSERT INTO contest_result_runs(run_id) VALUES (?) ON CONFLICT(run_id) DO UPDATE SET computed_at=now()",run);
         int entrants=finalBoard.rows().size();

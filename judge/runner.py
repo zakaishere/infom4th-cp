@@ -317,8 +317,19 @@ class DockerRunner:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=5)
+            cpu, peak, oom_hit = 0, 0, False
+            try:
+                c, p, o = self._metrics(name)
+                cpu, peak, oom_hit = max(0, c - baseline_cpu), p, o > baseline_oom
+            except InfrastructureError:
+                try:
+                    state = json.loads(self.control(["inspect", name, "--format", "{{json .State}}"]))
+                    oom_hit = bool(state.get("OOMKilled"))
+                except InfrastructureError:
+                    pass
             self.control(["kill", name], 20)
-            return Execution(-1, b"", b"", timeout=True)
+            return Execution(-1, bytes(buffers["stdout"]), bytes(buffers["stderr"]),
+                             cpu_ms=cpu, memory_kb=peak, timeout=not oom_hit, oom=oom_hit)
         finally:
             selector.close()
             if process.poll() is None:
@@ -430,10 +441,10 @@ class DockerRunner:
             return 0
 
     def _reset(self, name: str) -> bool:
-        """Kills leftover contestant processes and empties /tmp so tests stay independent."""
+        """Kills leftover contestant processes and empties /tmp and /dev/shm so tests stay independent."""
         try:
             self.control(["exec", "--user", "10001:10001", name, "sh", "-c",
-                          "kill -9 -1 2>/dev/null; rm -rf /tmp/* /tmp/.[!.]* /tmp/..?* 2>/dev/null; true"], 10)
+                          "kill -9 -1 2>/dev/null; rm -rf /tmp/* /tmp/.[!.]* /tmp/..?* /dev/shm/* /dev/shm/.[!.]* /dev/shm/..?* 2>/dev/null; true"], 10)
             return True
         except InfrastructureError:
             return False

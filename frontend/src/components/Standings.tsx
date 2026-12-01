@@ -27,8 +27,8 @@ export const SCORING_INFO: Record<Board["scoring"], { name: string; summary: str
 const minutes = (s: number) => Math.floor(s / 60);
 export const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
-export function useBoard(runId: string, jury?: boolean, poll = 5000) {
-  return useData<Board>("/api/runs/" + runId + "/standings" + (jury ? "?jury=true" : ""), poll);
+export function useBoard(runId: string | null, jury?: boolean, poll = 5000) {
+  return useData<Board>(runId ? "/api/runs/" + runId + "/standings" + (jury ? "?jury=true" : "") : null, poll);
 }
 
 /** Earliest accepted time per problem: the "first to solve" highlight. */
@@ -82,8 +82,9 @@ function Podium({ b, names, links }: { b: Board; names: Record<string, { display
   );
 }
 
-export default function Standings({ runId, jury, me, poll = 5000, compactPodium, links }: { runId: string; labels?: Record<number, string>; jury?: boolean; me?: string | null; poll?: number; compactPodium?: boolean; links?: boolean }) {
-  const board = useBoard(runId, jury, poll);
+export default function Standings({ runId, jury, me, poll = 5000, compactPodium, links, externalBoard }: { runId: string; labels?: Record<number, string>; jury?: boolean; me?: string | null; poll?: number; compactPodium?: boolean; links?: boolean; externalBoard?: ReturnType<typeof useBoard> }) {
+  const internalBoard = useBoard(externalBoard ? null : runId, jury, poll);
+  const board = externalBoard ?? internalBoard;
   const rivals = useData<string[]>("/api/me/rivals/handles");
   const isRival = (members?: string | null) => Boolean(members) && members!.split(", ").some((h) => rivals.data?.includes(h));
   // Rows whose result changed since the previous refresh flash briefly.

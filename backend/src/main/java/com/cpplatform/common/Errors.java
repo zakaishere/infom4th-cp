@@ -30,6 +30,8 @@ public class Errors {
     }
     @ExceptionHandler({IllegalArgumentException.class, ClassCastException.class, HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class, MissingRequestHeaderException.class})
     ResponseEntity<?> malformed(Exception error) {
+        if(com.cpplatform.config.RequestSizeFilter.hasPayloadTooLarge(error))
+            return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(Map.of("error","Request body is too large"));
         return ResponseEntity.badRequest().body(Map.of("error","Invalid request"));
     }
     @ExceptionHandler(MaxUploadSizeExceededException.class)
