@@ -15,7 +15,7 @@ public class MissionController {
     @GetMapping("/api/missions/{slug}")
     Object detail(Authentication auth,@PathVariable String slug){return missions.detail(Actor.of(auth),slug);}
     @GetMapping("/api/missions/{slug}/card/{handle}")
-    Object card(Authentication auth,@PathVariable String slug,@PathVariable String handle){return missions.card(slug,handle);}
+    Object card(Authentication auth,@PathVariable String slug,@PathVariable String handle){return missions.card(Actor.of(auth),slug,handle);}
     @PostMapping("/api/manage/missions")
     Object create(Authentication auth,@RequestBody Map<String,Object> body){return Map.of("slug",missions.create(Actor.of(auth),body));}
     @GetMapping("/api/manage/missions/candidates")

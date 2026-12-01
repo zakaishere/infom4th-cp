@@ -319,7 +319,7 @@ export function Audit() {
         <div className="row" style={{ alignItems: "flex-end" }}>
           <Field label="Actor"><input value={actorInput} onChange={(e) => setActorInput(e.target.value)} placeholder="Handle or email" style={{ width: 200 }} /></Field>
           <Field label="Resource"><select value={type} onChange={(e) => setType(e.target.value)} style={{ width: 220 }}>
-            <option value="">All</option><option value="judging_settings">Judging settings</option><option value="worker">Workers</option><option value="run">Runs</option><option value="competition">Competitions</option><option value="submission">Submissions</option><option value="user">Users</option><option value="language">Languages</option><option value="problem">Problems</option></select></Field>
+            <option value="">All</option><option value="judging_settings">Judging settings</option><option value="worker">Workers</option><option value="run">Runs</option><option value="competition">Competitions</option><option value="submission">Submissions</option><option value="user">Users</option><option value="language">Languages</option><option value="problem">Problems</option><option value="section">Sections</option></select></Field>
         </div></div>
       <ErrorBox error={log.error} />
       {log.loading ? <Loading /> : !log.data?.length ? <Empty>No entries.</Empty> : <AuditTable rows={log.data} />}

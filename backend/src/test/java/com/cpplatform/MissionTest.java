@@ -102,13 +102,13 @@ class MissionTest {
         assertEquals(1,((Number)rowB.get("rank")).intValue());
         assertEquals(2,((Number)rowA.get("rank")).intValue());
 
-        var card=missions.card("python-test",handle(a));
+        var card=missions.card(a,"python-test",handle(a));
         var problems=(List<Map<String,Object>>)((Map<String,Object>)card.get("card")).get("problems");
         assertEquals(60.0,((Number)problems.get(0).get("points")).doubleValue());
         assertEquals(3,((Number)problems.get(0).get("attempts")).intValue());
         assertEquals(1,((Number)problems.get(1).get("passed")).intValue());
         assertEquals(2,((Number)problems.get(1).get("total")).intValue());
-        assertThrows(ResponseStatusException.class,()->missions.card("python-test",handle(staff)));
+        assertThrows(ResponseStatusException.class,()->missions.card(staff,"python-test",handle(staff)));
 
         // A participant cannot change a mission; an organizer can reweigh and close it, and later submissions stop counting.
         assertThrows(ResponseStatusException.class,()->missions.update(a,"python-test",Map.of("open",false)));

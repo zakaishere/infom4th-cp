@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { del, patch, put } from "../api";
-import { useAction, useAuth, useData, useToast } from "../app";
+import { useAction, useAuth, useData, useSections, useToast } from "../app";
 import { ChangePassword } from "../components/Account";
 import { Avatar, TierChip } from "../components/Avatar";
 import { BarList, Heatmap, LineChart, SkillRadar } from "../components/Charts";
@@ -142,6 +142,7 @@ function Rivals() {
 
 export default function Profile({ handle }: { handle: string }) {
   const { me } = useAuth();
+  const { sections } = useSections();
   const toast = useToast();
   const profile = useData<Data>("/api/profiles/" + handle);
   const { busy, run } = useAction();
@@ -217,7 +218,7 @@ export default function Profile({ handle }: { handle: string }) {
           <section className="card stack">
             <h3>Skills</h3>
             {d.skills.length < 3 ? <Empty>Skills appear once Problem Set problems have tags.</Empty> : <SkillRadar skills={d.skills} />}
-            {d.nextProblem && (
+            {sections.problem_set && d.nextProblem && (
               <a className="notice small next-problem" href={"#/problems/" + d.nextProblem.version_id}>
                 <span>Weakest tag: <strong>{d.nextProblem.tag}</strong>. Next up: {d.nextProblem.title}</span><span className="btn small primary">Train ▸</span>
               </a>

@@ -121,6 +121,7 @@ public class CompetitionController {
     Object updatePractice(Authentication auth,@PathVariable UUID problem,@RequestBody Map<String,Object> body){practice.update(Actor.of(auth),problem,body);return Map.of("ok",true);}
     @PostMapping("/api/practice/{version}/submissions") @ResponseStatus(HttpStatus.ACCEPTED)
     Object practiceSubmit(Authentication auth,@PathVariable UUID version,@RequestHeader("Idempotency-Key") UUID key,@RequestBody Map<String,Object> body) {
+        practice.requireSubmittable(Actor.of(auth),version);
         return Map.of("submissionId",submissions.submit(Actor.of(auth),null,null,version,key,body),"status","QUEUED");
     }
     @GetMapping("/api/submissions/{id}")

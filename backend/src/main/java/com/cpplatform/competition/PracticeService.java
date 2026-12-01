@@ -15,8 +15,8 @@ import java.util.*;
  */
 @Service
 public class PracticeService {
-    private final Database db;private final Permissions access;
-    public PracticeService(Database db,Permissions access){this.db=db;this.access=access;}
+    private final Database db;private final Permissions access;private final SectionService sections;
+    public PracticeService(Database db,Permissions access,SectionService sections){this.db=db;this.access=access;this.sections=sections;}
 
     /** Latest verdict of every counted practice submission, by problem (any published version). */
     private static final String RESULTS="WITH res AS (SELECT v2.problem_id,s.submitted_by,r.verdict FROM submissions s "
@@ -39,17 +39,32 @@ public class PracticeService {
     }
 
     public List<Map<String,Object>> catalog(Actor actor) {
+        sections.requireVisible(actor,"problem_set");
         return plain(db.jdbc.queryForList(RESULTS+"SELECT "+COLUMNS+"FROM practice_publications pp JOIN problem_versions v ON v.id=pp.problem_version_id "
                 +"JOIN problems p ON p.id=pp.problem_id WHERE NOT pp.hidden AND pp.td_number IS NULL AND NOT EXISTS(SELECT 1 FROM mission_problems mp WHERE mp.problem_id=pp.problem_id) ORDER BY pp.published_at DESC LIMIT 1000",actor.id()));
     }
 
     /** The academic section: TD problems, by TD number then position inside the TD. */
     public List<Map<String,Object>> tdCatalog(Actor actor) {
+        sections.requireVisible(actor,"td");
         return plain(db.jdbc.queryForList(RESULTS+"SELECT "+COLUMNS+"FROM practice_publications pp JOIN problem_versions v ON v.id=pp.problem_version_id "
                 +"JOIN problems p ON p.id=pp.problem_id WHERE NOT pp.hidden AND pp.td_number IS NOT NULL ORDER BY pp.td_number,pp.td_position,v.title LIMIT 1000",actor.id()));
     }
 
+    /** The section a published problem belongs to: a mission, a TD, or the public Problem Set. */
+    public String sectionOf(UUID version) {
+        var rows=db.jdbc.queryForList("SELECT CASE WHEN mp.problem_id IS NOT NULL THEN 'missions' WHEN pp.td_number IS NOT NULL THEN 'td' ELSE 'problem_set' END AS section "
+                +"FROM practice_publications pp LEFT JOIN mission_problems mp ON mp.problem_id=pp.problem_id WHERE pp.problem_version_id=?",version);
+        return rows.isEmpty()?null:String.valueOf(rows.get(0).get("section"));
+    }
+
+    /** Refuses submissions to a problem whose section is turned off. */
+    public void requireSubmittable(Actor actor,UUID version) {
+        sections.requireVisible(actor,sectionOf(version));
+    }
+
     public Map<String,Object> stats(Actor actor,UUID version) {
+        sections.requireVisible(actor,sectionOf(version));
         var rows=plain(db.jdbc.queryForList(RESULTS+"SELECT "+COLUMNS+"FROM practice_publications pp JOIN problem_versions v ON v.id=pp.problem_version_id "
                 +"JOIN problems p ON p.id=pp.problem_id WHERE pp.problem_version_id=? AND NOT pp.hidden",actor.id(),version));
         Api.require(!rows.isEmpty(),HttpStatus.NOT_FOUND,"Practice problem not found");

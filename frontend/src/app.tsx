@@ -56,6 +56,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
+// ---------- Section visibility ----------
+export type SectionKey = "problem_set" | "td" | "missions" | "duels";
+export type Sections = Record<SectionKey, boolean>;
+export const ALL_SECTIONS_ON: Sections = { problem_set: true, td: true, missions: true, duels: true };
+type SectionsState = { sections: Sections; ready: boolean; reload: () => Promise<void> };
+const SectionsContext = createContext<SectionsState>({ sections: ALL_SECTIONS_ON, ready: true, reload: async () => undefined });
+export const useSections = () => useContext(SectionsContext);
+
+/** Which parts of the arena participants may see; polling keeps open tabs in step with the control room. */
+export function SectionsProvider({ children }: { children: ReactNode }) {
+  const { me } = useAuth();
+  const data = useData<Sections>(me ? "/api/sections" : null, 30000);
+  const sections = useMemo<Sections>(() => {
+    const next = { ...ALL_SECTIONS_ON };
+    for (const key of Object.keys(next) as SectionKey[]) if (typeof data.data?.[key] === "boolean") next[key] = data.data[key];
+    return next;
+  }, [data.data]);
+  const ready = !me || data.data !== undefined || data.error !== null;
+  const value = useMemo<SectionsState>(() => ({ sections, ready, reload: data.reload }), [sections, ready, data.reload]);
+  return <SectionsContext.Provider value={value}>{children}</SectionsContext.Provider>;
+}
+
 // ---------- Toasts ----------
 type Toast = { id: number; kind: "info" | "error" | "success"; text: string };
 const ToastContext = createContext<(kind: Toast["kind"], text: string) => void>(() => undefined);

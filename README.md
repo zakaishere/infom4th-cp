@@ -50,7 +50,9 @@ first start builds the language images (15–30 min); see [docs/DEPLOY_VPS.md](d
 - Browser UI: sign-in, contest lobby with server-clock countdown, full-screen
   contest arena (statements, editor, submissions, standings, clarifications), practice,
   teams, and a control room (contests and live run monitor, problem lab, judging
-  settings, languages, users and roles, audit log).
+  settings, languages, users and roles, audit log). The control room can turn the
+  Problem Set, TDs, Missions and Duels off and on for participants; a turned-off
+  section leaves the menu and its pages, without deleting anything.
 - Community: global Sigma leaderboards for players and teams, player profiles (activity,
   skills, contest rating, medals and badges), head to head, private rivals, contest
   replays, team pages and a downloadable share card. All of it reads public results only.

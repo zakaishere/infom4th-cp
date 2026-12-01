@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { patch } from "../../api";
-import { navigate, useAction, useData } from "../../app";
+import { navigate, useAction, useData, useSections } from "../../app";
 import { AdminIcon } from "../../components/AdminIcons";
 import { topicLabel } from "../../lib/topics";
 import { Empty, ErrorBox, Field, Loading, Modal, Stat } from "../../ui";
@@ -28,6 +28,7 @@ const TD_THEMES: Record<number, string> = {
 export default function PracticeSet() {
   const data = useData<Managed>("/api/manage/practice", 30000);
   const { busy, run } = useAction();
+  const { sections } = useSections();
 
   const [tab, setTab] = useState<"PRACTICE" | "TD">("PRACTICE");
   const [q, setQ] = useState("");
@@ -124,9 +125,11 @@ export default function PracticeSet() {
           </p>
         </div>
         <div className="row" style={{ gap: "0.5rem" }}>
-          <a className="btn" href={tab === "TD" ? "#/td" : "#/"}>
-            Open public page
-          </a>
+          {(tab === "TD" ? sections.td : sections.problem_set) && (
+            <a className="btn" href={tab === "TD" ? "#/td" : "#/"}>
+              Open public page
+            </a>
+          )}
           <button className="primary" onClick={() => navigate("/admin/problems")}>
             <AdminIcon name="bank" /> Assign from Problem Bank
           </button>
