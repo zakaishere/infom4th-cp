@@ -14,6 +14,14 @@ public class RequestSizeFilter extends org.springframework.web.filter.OncePerReq
     @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain)
             throws IOException,ServletException {
         if(!java.util.Set.of("POST","PUT","PATCH").contains(request.getMethod())){chain.doFilter(request,response);return;}
+        // Multipart uploads are parsed directly by Tomcat (getParts()) and bounded by spring.servlet.multipart.*.
+        // Draining request.getInputStream() here would empty the stream before Tomcat can parse multipart parts.
+        String ct=request.getContentType();
+        if(ct!=null && ct.toLowerCase(java.util.Locale.ROOT).startsWith("multipart/")) {
+            if(request.getContentLengthLong()>12L*1024*1024){response.sendError(413);return;}
+            chain.doFilter(request,response);
+            return;
+        }
         String uri=request.getRequestURI();
         int max=uri.startsWith("/api/lab/")?20*1024*1024
                 :uri.equals("/api/admin/archive-picker/import")?32*1024*1024
