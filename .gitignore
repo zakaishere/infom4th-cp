@@ -36,3 +36,13 @@ backend/src/main/resources/seed/td-problems.json.gz
 
 # Language documentation installed by frontend/scripts/install-docs.mjs (large, downloaded).
 frontend/public/refdocs/
+
+# Generated archive/review catalogs: rebuild with scripts/build-archive-catalog.mjs and
+# scripts/build-problem-review-catalog.mjs. They hold extracted statements, not source.
+/archive-catalog.json
+/problem-review/catalog.json
+
+# Local review/agent scratch: reports, prompts and tool screenshots are per-machine.
+.openchamber/
+/CODEBASE_REVIEW.md
+/REVIEW_PROMPT.md

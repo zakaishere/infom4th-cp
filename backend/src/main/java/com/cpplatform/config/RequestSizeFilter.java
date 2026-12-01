@@ -14,7 +14,10 @@ public class RequestSizeFilter extends org.springframework.web.filter.OncePerReq
     @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain)
             throws IOException,ServletException {
         if(!java.util.Set.of("POST","PUT","PATCH").contains(request.getMethod())){chain.doFilter(request,response);return;}
-        int max=request.getRequestURI().startsWith("/api/lab/")?20*1024*1024:1024*1024;
+        String uri=request.getRequestURI();
+        int max=uri.startsWith("/api/lab/")?20*1024*1024
+                :uri.equals("/api/admin/archive-picker/import")?32*1024*1024
+                :1024*1024;
         if(request.getContentLengthLong()>max){response.sendError(413);return;}
         byte[] bytes=request.getInputStream().readNBytes(max+1);
         if(bytes.length>max){response.sendError(413);return;}
