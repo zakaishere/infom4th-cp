@@ -65,8 +65,8 @@ verdict. Failed sealed versions must be cloned to edit and revalidate.
 
 | Method | Route | Body |
 | --- | --- | --- |
-| GET/POST | /api/manage/competitions | Create: slug, title, durationSeconds, languages, optional mode/team/freeze/scoring settings |
-| GET/PATCH | /api/manage/competitions/{id} | Private detail / edit current unsealed configuration |
+| GET/POST | /api/manage/competitions | Create: slug, title, durationSeconds, languages, optional coverUrl (http/https image), theme, mode/team/freeze/scoring settings |
+| GET/PATCH | /api/manage/competitions/{id} | Private detail. Before start, name/description/rules/coverUrl/theme stay editable (even after publishing); sealed configuration (duration, mode, scoring, languages, problems) stays locked after publishing |
 | POST | /api/manage/competitions/{id}/clone-version | Clone a sealed configuration before editing |
 | POST | /api/manage/competitions/{id}/problems | versionId, slot (1-based), label |
 | DELETE | /api/manage/competitions/{id}/problems/{slot} | Remove from editable snapshot |

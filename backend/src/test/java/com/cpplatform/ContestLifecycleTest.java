@@ -694,4 +694,43 @@ class ContestLifecycleTest {
         assertEquals(400,missingHeader.statusCode(),missingHeader.body());
         assertEquals(401,http("GET","/api/me",null,null).statusCode());
     }
+
+    @Test void publishedContestPresentationCanBeEditedUntilStart() throws Exception {
+        User owner=user(true),outsider=user(false);UUID contest=contest(owner,0);
+        contests.schedule(owner.actor,contest,Instant.now().plusSeconds(3600),"PUBLIC");
+        assertEquals("SCHEDULED",db.one("SELECT status FROM competitions WHERE id=?",contest).get("status"));
+
+        contests.edit(owner.actor,contest,Map.of(
+                "title","Renamed contest",
+                "description","New description",
+                "rules","New rules",
+                "coverUrl","https://example.com/banner.png",
+                "theme","violet"));
+        var c=db.one("SELECT title,cover_url,theme FROM competitions WHERE id=?",contest);
+        assertEquals("Renamed contest",c.get("title"));
+        assertEquals("https://example.com/banner.png",c.get("cover_url"));
+        assertEquals("violet",c.get("theme"));
+        var v=db.one("SELECT description_md,rules_md FROM competition_versions WHERE competition_id=? ORDER BY version_number DESC LIMIT 1",contest);
+        assertEquals("New description",v.get("description_md"));
+        assertEquals("New rules",v.get("rules_md"));
+
+        var forbidden=assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->contests.edit(outsider.actor,contest,Map.of("title","Nope")));
+        assertEquals(403,forbidden.getStatusCode().value());
+        var badCover=assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->contests.edit(owner.actor,contest,Map.of("coverUrl","javascript:alert(1)")));
+        assertEquals(400,badCover.getStatusCode().value());
+        var badTheme=assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->contests.edit(owner.actor,contest,Map.of("theme","neon")));
+        assertEquals(400,badTheme.getStatusCode().value());
+        var locked=assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->contests.edit(owner.actor,contest,Map.of("durationSeconds",7200)));
+        assertEquals(409,locked.getStatusCode().value());
+
+        UUID run=(UUID)db.one("SELECT id FROM contest_runs WHERE competition_id=? AND kind='OFFICIAL'",contest).get("id");
+        control(owner,run,"start-now");
+        var started=assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->contests.edit(owner.actor,contest,Map.of("title","Too late")));
+        assertEquals(409,started.getStatusCode().value());
+    }
 }

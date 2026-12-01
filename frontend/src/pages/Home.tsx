@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { navigate, useAuth, useData, useServerClock } from "../app";
 import { SCORING_INFO } from "../components/Standings";
+import { themeStyle } from "../contestTheme";
 import { Badge, CONTEST_FORMAT_LABEL, Empty, ErrorBox, LiveDot, Loading, clock, formatDuration, when } from "../ui";
 
 type ContestFormat = "STANDARD" | "BASIC" | "WARMUP";
 type Competition = {
   id: string; slug: string; title: string; status: string; run_id: string; starts_at: string; ends_at: string; manual_start?: boolean;
   mode?: string; scoring_system?: keyof typeof SCORING_INFO; max_team_size?: number; problem_count?: number; entrant_count?: number;
-  contest_format?: ContestFormat; require_fullscreen?: boolean;
+  contest_format?: ContestFormat; require_fullscreen?: boolean; cover_url?: string | null; theme?: string | null;
 };
 type MyRun = { run_id: string; kind: string; status: string; starts_at: string; ends_at: string; manual_start?: boolean; title: string; competition_id: string; submissions_paused: boolean; contest_format?: ContestFormat; entry_name?: string; members?: string | null; team_id?: string | null };
 
@@ -39,8 +40,9 @@ function ContestCard({ c, now, registered, organizer }: { c: Competition; now: n
   const enter = p.phase === "live" && registered;
   const waitingManual = Boolean(c.manual_start && p.phase === "upcoming");
   const fmt: ContestFormat = c.contest_format ?? "STANDARD";
-  return (
-    <div className={"card hover contest-card rise " + p.phase}>
+  const hasCover = Boolean(c.cover_url || c.theme);
+  const body = (
+    <>
       <div className="contest-top">
         <div className="stack" style={{ gap: "0.3rem" }}>
           <h3>{c.title}</h3>
@@ -78,6 +80,16 @@ function ContestCard({ c, now, registered, organizer }: { c: Competition; now: n
         </a>
         {organizer && <a className="btn small" href={"#/admin/contests/" + c.id}>Manage</a>}
       </div>
+    </>
+  );
+  return (
+    <div className={"card hover contest-card rise " + p.phase + (hasCover ? " has-cover" : "")} style={hasCover ? themeStyle(c.theme) : undefined}>
+      {hasCover && (
+        <div className="contest-cover-wrap">
+          {c.cover_url && <img src={c.cover_url} alt="" loading="lazy" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />}
+        </div>
+      )}
+      {hasCover ? <div className="contest-body">{body}</div> : body}
     </div>
   );
 }

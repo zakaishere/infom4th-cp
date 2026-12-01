@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { get, post, serverNow } from "../../api";
 import { navigate, useData } from "../../app";
+import { CONTEST_THEMES, themeStyle } from "../../contestTheme";
 import { ProgressLog, slugify, type LogLine } from "../../components/Wizard";
 import { LanguagePicker } from "../../components/LanguagePicker";
 import { SCORING_INFO } from "../../components/Standings";
@@ -30,6 +31,7 @@ type Draft = {
   launchMode: "manual" | "scheduled";
   freezeMinutes: number; penaltyMinutes: number; penalizeCompilationErrors: boolean;
   languages: string[]; description: string; rules: string;
+  coverUrl: string; theme: string;
   problems: string[]; participants: string; startsAt: string; visibility: string;
   scoring: "ICPC" | "IOI" | "CODEFORCES" | "ATCODER"; points: Record<string, number>; releaseDays: Record<string, number>;
   publishToPractice: boolean; requireFullscreen: boolean; rated: boolean;
@@ -74,6 +76,7 @@ const EMPTY: Draft = {
   launchMode: "manual",
   penalizeCompilationErrors: false, languages: ["CPP", "C", "JAVA", "PYTHON"],
   description: "", rules: RULES_BY_SCORING.ICPC,
+  coverUrl: "", theme: "aurora",
   problems: [], participants: "", startsAt: nextHour(), visibility: "PUBLIC", points: {}, releaseDays: {},
   touchedTiming: false, touchedScoring: false,
 };
@@ -284,6 +287,8 @@ export default function ContestWizard() {
           publishToPractice: d.publishToPractice,
           requireFullscreen: d.requireFullscreen,
           rated: d.rated,
+          coverUrl: d.coverUrl.trim() || undefined,
+          theme: d.theme,
           ...(d.description.trim() ? { description: d.description } : {}),
           ...(d.rules.trim() ? { rules: d.rules } : {}),
         }));
@@ -443,6 +448,31 @@ export default function ContestWizard() {
               </select>
             </Field>
           )}
+        </div>
+
+        <div className="grid grid-2" style={{ alignItems: "start" }}>
+          <Field label="Cover image URL (optional)" hint="A web image shown on the contest card and lobby.">
+            <input type="url" inputMode="url" placeholder="https://example.com/banner.jpg" value={d.coverUrl} onChange={(e) => set({ coverUrl: e.target.value })} />
+          </Field>
+          <div className="field">
+            <span>Colour theme</span>
+            <div className="theme-swatches" style={{ marginTop: "0.35rem" }}>
+              {CONTEST_THEMES.map((t) => (
+                <button key={t.id} type="button" className={"theme-swatch" + (d.theme === t.id ? " active" : "")} onClick={() => set({ theme: t.id })} aria-pressed={d.theme === t.id}>
+                  <span className="swatch-color" style={{ background: t.gradient }} />
+                  <span className="swatch-name">{t.name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className={"contest-cover-preview" + (d.coverUrl.trim() ? " has-image" : "")} style={{ ...themeStyle(d.theme), minHeight: 140 }}>
+          {d.coverUrl.trim() && <img src={d.coverUrl.trim()} alt="" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />}
+          <div className="contest-cover-scrim" />
+          <div className="contest-cover-copy">
+            <div className="eyebrow">{CONTEST_THEMES.find((t) => t.id === d.theme)?.name ?? "Aurora"} theme</div>
+            <h3>{d.title.trim() || "Contest title"}</h3>
+          </div>
         </div>
       </section>
 

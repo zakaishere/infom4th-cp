@@ -196,7 +196,7 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children, size }: { title: string; onClose: () => void; children: ReactNode; size?: "lg" | "xl" }) {
   useEffect(() => {
     const close = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", close);
@@ -204,7 +204,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   }, [onClose]);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
+      <div className={"modal" + (size ? " modal-" + size : "")} role="dialog" aria-modal="true" aria-label={title}>
         <div className="row-between" style={{ marginBottom: "1rem" }}>
           <h2 style={{ margin: 0 }}>{title}</h2>
           <button className="ghost" onClick={onClose} aria-label="Close">✕</button>
