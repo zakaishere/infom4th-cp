@@ -15,6 +15,7 @@ import PracticeSet from "./PracticeSet";
 import ProblemImport from "./ProblemImport";
 import { ProblemEditor, ProblemList } from "./Problems";
 import ProblemWizard from "./ProblemWizard";
+import Sections from "./Sections";
 import { TeamDetail, Teams } from "./Teams";
 
 type Item = { key: string; label: string; icon: AdminIconName; count?: number; alert?: boolean };
@@ -50,6 +51,7 @@ export default function Admin({ parts }: { parts: string[] }) {
         organizer && { key: "practice", label: "Practice & TDs", icon: "practice" },
         organizer && { key: "missions", label: "Missions", icon: "missions" },
         organizer && { key: "duel-problems", label: "Duel Pool", icon: "duels" },
+        organizer && { key: "sections", label: "Sections", icon: "layers" },
         superAdmin && { key: "archive-picker", label: "Archive picker", icon: "folder" },
       ],
     },
@@ -82,6 +84,7 @@ export default function Admin({ parts }: { parts: string[] }) {
   else if (current === "missions" && organizer) page = <AdminMissionList />;
   else if (current === "duel-problems" && organizer && parts[1] === "import") page = <ProblemImport duel />;
   else if (current === "duel-problems" && organizer) page = <DuelProblems />;
+  else if (current === "sections" && organizer) page = <Sections />;
   else if (current === "archive-picker" && superAdmin) page = <ArchivePicker />;
   else if (current === "judging" && superAdmin) page = <JudgingSettings />;
   else if (current === "benchmark" && superAdmin) page = <Benchmark />;

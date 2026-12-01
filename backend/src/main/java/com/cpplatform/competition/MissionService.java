@@ -20,8 +20,8 @@ import java.util.*;
  */
 @Service
 public class MissionService {
-    private final Database db;private final Permissions access;private final LaboratoryService lab;
-    public MissionService(Database db,Permissions access,LaboratoryService lab){this.db=db;this.access=access;this.lab=lab;}
+    private final Database db;private final Permissions access;private final LaboratoryService lab;private final SectionService sections;
+    public MissionService(Database db,Permissions access,LaboratoryService lab,SectionService sections){this.db=db;this.access=access;this.lab=lab;this.sections=sections;}
 
     /** Every counted submission of the mission with its latest completed verdict (null while queued). */
     private static final String SUBMISSIONS="SELECT s.submitted_by AS user_id,u.handle,u.display_name,mp.problem_id,s.submitted_at,r.verdict,r.passed_tests,r.total_tests "
@@ -102,6 +102,7 @@ public class MissionService {
     }
 
     public List<Map<String,Object>> list(Actor actor) {
+        sections.requireVisible(actor,"missions");
         var result=new ArrayList<Map<String,Object>>();
         for(var m:db.jdbc.queryForList("SELECT id,slug,title,description,opens_at,closes_at,(closes_at IS NULL OR closes_at>now()) AS open FROM missions ORDER BY created_at DESC")) {
             var problems=problems((UUID)m.get("id"));
@@ -115,6 +116,7 @@ public class MissionService {
     }
 
     public Map<String,Object> detail(Actor actor,String slug) {
+        sections.requireVisible(actor,"missions");
         var m=mission(slug);UUID id=(UUID)m.get("id");
         var problems=problems(id);var players=board(id,problems);
         var mine=players.stream().filter(p->p.id.equals(actor.id())).findFirst().orElse(null);
@@ -128,7 +130,8 @@ public class MissionService {
     }
 
     /** Score card of any participant: the same card they see themselves, readable by every signed-in member. */
-    public Map<String,Object> card(String slug,String handle) {
+    public Map<String,Object> card(Actor actor,String slug,String handle) {
+        sections.requireVisible(actor,"missions");
         var m=mission(slug);UUID id=(UUID)m.get("id");
         var problems=problems(id);var players=board(id,problems);
         var player=players.stream().filter(p->p.handle.equalsIgnoreCase(handle)).findFirst().orElse(null);

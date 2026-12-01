@@ -48,8 +48,8 @@ public class DuelService {
             +"WHERE NOT dp.hidden AND p.archived_at IS NULL AND (?::text IS NULL OR v.difficulty=?::text) "
             +"AND EXISTS(SELECT 1 FROM problem_version_languages pl JOIN languages l ON l.code=pl.language_code WHERE pl.problem_version_id=v.id AND l.enabled) "
             +"AND EXISTS(SELECT 1 FROM test_cases t WHERE t.problem_version_id=v.id) ";
-    private final Database db;private final SubmissionService submissions;private final CompetitionQueries views;private final Permissions access;
-    public DuelService(Database db,SubmissionService submissions,CompetitionQueries views,Permissions access){this.db=db;this.submissions=submissions;this.views=views;this.access=access;}
+    private final Database db;private final SubmissionService submissions;private final CompetitionQueries views;private final Permissions access;private final SectionService sections;
+    public DuelService(Database db,SubmissionService submissions,CompetitionQueries views,Permissions access,SectionService sections){this.db=db;this.submissions=submissions;this.views=views;this.access=access;this.sections=sections;}
 
     // ---------- Lobby ----------
 
@@ -63,6 +63,7 @@ public class DuelService {
 
     @Transactional
     public UUID create(Actor actor,Map<String,Object> body) {
+        sections.requireVisible(actor,"duels");
         String mode=Api.optional(body,"mode","DUEL",8);
         Api.require(Set.of("DUEL","TEAMS","FFA").contains(mode),HttpStatus.BAD_REQUEST,"mode must be DUEL, TEAMS or FFA");
         int toWin=1,maxPlayers=2;Integer total=null;
@@ -475,6 +476,7 @@ public class DuelService {
 
     /** The caller's rooms, open rooms anyone can join, and running rooms to watch. */
     public Map<String,Object> list(Actor actor) {
+        sections.requireVisible(actor,"duels");
         String mine="EXISTS(SELECT 1 FROM duel_players p WHERE p.duel_id=d.id AND p.user_id=?)";
         return Map.of("mine",rooms(db.jdbc.queryForList(ROOM+"WHERE "+mine+" AND d.status<>'CANCELLED' ORDER BY d.created_at DESC LIMIT 30",actor.id())),
                 "open",rooms(db.jdbc.queryForList(ROOM+"WHERE d.status='WAITING' AND NOT "+mine+" ORDER BY d.created_at DESC LIMIT 30",actor.id())),

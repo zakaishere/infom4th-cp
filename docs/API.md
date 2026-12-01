@@ -250,6 +250,21 @@ requested immutable imageId. Read image IDs from /api/admin/judge. Validation sn
 Existing contests keep those snapshots during later global runtime rollouts.
 New job claims must match the problem snapshot pin, worker lane, memory budget and available worker slots.
 
+## Section visibility (V41)
+
+An organizer can turn the participant-facing Problem Set, TDs, Missions or Duels on and
+off from Control room -> Sections. A turned-off section leaves the menu, its page routes
+redirect to the first section still shown, its API routes answer 404 to participants, and
+new submissions to its problems are refused. Nothing is deleted; turning it back on
+restores the section. Organizers and moderators keep read access so previews and the
+control room keep working, and duel rooms already under way stay playable.
+
+| Method | Route | Body / result |
+| --- | --- | --- |
+| GET | /api/sections | Flat map of section to enabled, e.g. {"problem_set":true,"td":true,"missions":false,"duels":true} |
+| GET | /api/manage/sections | Organizer: section, enabled, updated_at, updated_by |
+| PATCH | /api/manage/sections/{section} | enabled, reason; organizer; audited as SECTION_UPDATE |
+
 ## Full screen log
 
 | Method | Route | Behavior |

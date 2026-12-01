@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { del, patch, post } from "../../api";
-import { navigate, useAction, useData, useToast } from "../../app";
+import { navigate, useAction, useData, useSections, useToast } from "../../app";
 import { AdminIcon } from "../../components/AdminIcons";
 import { DifficultyPill } from "../Practice";
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, Stat } from "../../ui";
@@ -45,6 +45,7 @@ const fmtPts = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).re
 export function AdminMissionList() {
   const data = useData<{ missions: MissionSummary[] }>("/api/missions", 20000);
   const toast = useToast();
+  const { sections } = useSections();
   const [createOpen, setCreateOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -104,7 +105,7 @@ export function AdminMissionList() {
           </p>
         </div>
         <div className="row" style={{ gap: "0.5rem" }}>
-          <button onClick={() => navigate("/missions")}>Public view</button>
+          {sections.missions && <button onClick={() => navigate("/missions")}>Public view</button>}
           <button className="primary" onClick={() => setCreateOpen(true)}>
             <AdminIcon name="plus" /> New mission
           </button>
