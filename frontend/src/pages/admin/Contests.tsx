@@ -12,6 +12,7 @@ import { themeStyle } from "../../contestTheme";
 import { Badge, CONTEST_FORMAT_LABEL, Empty, ErrorBox, Field, LANGUAGE_NAMES, LiveDot, Loading, ReasonDialog, UserLink, Verdict, clock, formatDuration, fromZoneInput, localTimeZone, timeOf, toZoneInput, when } from "../../ui";
 import { runPhase } from "../Home";
 import { ContestEditor } from "./ContestEditor";
+import { ContestSettingsForm } from "./ContestSettingsForm";
 
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: "Draft", INTERNAL_TESTING: "Tested", READY: "Ready", SCHEDULED: "Waiting to start", RUNNING: "Live", FINISHED: "Finished", ARCHIVED: "Archived",
@@ -172,7 +173,9 @@ export function ContestList() {
 type Run = { id: string; kind: string; status: string; starts_at: string; ends_at: string; manual_start?: boolean; submissions_paused: boolean; final_standings_released_at: string | null };
 type Detail = Competition & {
   rated: boolean;
-  version: { id: string; sealed_at: string | null; duration_seconds: number; mode: string; description_md: string; rules_md: string; freeze_before_end_seconds: number; wrong_attempt_penalty_seconds: number;
+  languages?: string[];
+  version: { id: string; sealed_at: string | null; duration_seconds: number; mode: string; max_team_size?: number; description_md: string; rules_md: string; freeze_before_end_seconds: number; wrong_attempt_penalty_seconds: number;
+    penalize_compilation_errors?: boolean;
     scoring_system?: "ICPC" | "IOI" | "CODEFORCES" | "ATCODER";
     contest_format?: ContestFormat; publish_to_practice?: boolean; require_fullscreen?: boolean };
   problems: { slot: number; label: string; problem_version_id: string; points?: number | null; release_day?: number }[];
@@ -711,7 +714,13 @@ export function ContestDetail({ id }: { id: string }) {
 
           {canEditDetails ? (
             <section className="card stack">
-              <SettingsForm d={c} onSaved={refresh} />
+              <ContestSettingsForm
+                contestId={c.id}
+                version={c.version}
+                languages={c.languages ?? []}
+                hasRegistrations={(participantsData.data ?? []).length > 0}
+                onSaved={refresh}
+              />
               <span className="small muted">Changes to duration automatically update any pending official run. Name, description, rules, cover and theme are in <strong>Edit details</strong>.</span>
             </section>
           ) : (
@@ -779,80 +788,6 @@ export function ContestDetail({ id }: { id: string }) {
         />
       )}
     </div>
-  );
-}
-
-function SettingsForm({ d, onSaved }: { d: Detail; onSaved: () => void }) {
-  const initTotalMin = Math.max(1, Math.round(d.version.duration_seconds / 60));
-  const [f, setF] = useState({
-    format: (d.version.contest_format ?? "STANDARD") as ContestFormat,
-    scoring: (d.version.scoring_system ?? "ICPC") as "ICPC" | "IOI" | "CODEFORCES" | "ATCODER",
-    days: Math.floor(initTotalMin / 1440),
-    hours: Math.floor((initTotalMin % 1440) / 60),
-    minutes: initTotalMin % 60,
-    publishToPractice: Boolean(d.version.publish_to_practice),
-    requireFullscreen: Boolean(d.version.require_fullscreen ?? (d.version.contest_format !== "WARMUP")),
-    freezeMinutes: Math.round(d.version.freeze_before_end_seconds / 60),
-    penaltyMinutes: Math.round(d.version.wrong_attempt_penalty_seconds / 60),
-  });
-  const { busy, run } = useAction();
-  const durationSeconds = Math.max(60, f.days * 86400 + f.hours * 3600 + f.minutes * 60);
-  return (
-    <form className="stack" onSubmit={(e) => {
-      e.preventDefault();
-      run(async () => {
-        await patch("/api/manage/competitions/" + d.id, {
-          format: f.format,
-          scoringSystem: f.scoring,
-          durationSeconds,
-          freezeBeforeEndSeconds: Math.min(f.freezeMinutes * 60, durationSeconds - 1),
-          wrongAttemptPenaltySeconds: f.penaltyMinutes * 60,
-          publishToPractice: f.publishToPractice,
-          requireFullscreen: f.requireFullscreen,
-        });
-        onSaved();
-      }, "Contest settings saved");
-    }}>
-      <h3 style={{ margin: 0 }}>Contest configuration</h3>
-      <div className="grid grid-2">
-        <Field label="Category (for filtering)">
-          <select value={f.format} onChange={(e) => setF({ ...f, format: e.target.value as ContestFormat })}>
-            <option value="BASIC">Basic</option>
-            <option value="WARMUP">Warmup</option>
-            <option value="STANDARD">Normal</option>
-          </select>
-        </Field>
-        <Field label="Scoring system">
-          <select value={f.scoring} onChange={(e) => setF({ ...f, scoring: e.target.value as typeof f.scoring })}>
-            <option value="ICPC">ICPC</option>
-            <option value="IOI">IOI</option>
-            <option value="CODEFORCES">Codeforces</option>
-            <option value="ATCODER">AtCoder</option>
-          </select>
-        </Field>
-      </div>
-      <div className="grid grid-3">
-        <Field label="Duration (d / h / m)">
-          <div className="row" style={{ flexWrap: "nowrap", gap: "0.3rem" }}>
-            <input type="number" min={0} max={60} value={f.days} onChange={(e) => setF({ ...f, days: Math.max(0, Number(e.target.value)) })} aria-label="Days" />
-            <span className="small muted">d</span>
-            <input type="number" min={0} max={23} value={f.hours} onChange={(e) => setF({ ...f, hours: Math.max(0, Number(e.target.value)) })} aria-label="Hours" />
-            <span className="small muted">h</span>
-            <input type="number" min={0} max={59} value={f.minutes} onChange={(e) => setF({ ...f, minutes: Math.max(0, Number(e.target.value)) })} aria-label="Minutes" />
-            <span className="small muted">m</span>
-          </div>
-        </Field>
-        <Field label="Freeze before end (min)"><input type="number" min={0} value={f.freezeMinutes} onChange={(e) => setF({ ...f, freezeMinutes: Number(e.target.value) })} /></Field>
-        {f.scoring === "ICPC" ? (
-          <Field label="Penalty per rejection (min)"><input type="number" min={0} value={f.penaltyMinutes} onChange={(e) => setF({ ...f, penaltyMinutes: Number(e.target.value) })} /></Field>
-        ) : <div />}
-      </div>
-      <div className="row" style={{ gap: "1rem" }}>
-        <label className="check small"><input type="checkbox" checked={f.requireFullscreen} onChange={(e) => setF({ ...f, requireFullscreen: e.target.checked })} />Require full screen in the arena</label>
-        <label className="check small"><input type="checkbox" checked={f.publishToPractice} onChange={(e) => setF({ ...f, publishToPractice: e.target.checked })} />Publish problems to Problem Set when contest ends</label>
-      </div>
-      <div><button className="primary" disabled={busy}>Save configuration</button></div>
-    </form>
   );
 }
 
