@@ -15,8 +15,13 @@ public class AdminController {
     /** Filtered user list with roles; q matches email, handle or name, role PARTICIPANT means "no staff role". */
     @GetMapping("/api/admin/users")
     Object users(Authentication auth,@RequestParam(defaultValue="0") int offset,@RequestParam(required=false) String q,
-                 @RequestParam(required=false) String role,@RequestParam(required=false) String status) {
-        return users.users(Actor.of(auth),offset,q,role,status);
+                 @RequestParam(required=false) String role,@RequestParam(required=false) String status,
+                 @RequestParam(required=false) Boolean contestParticipant) {
+        return users.users(Actor.of(auth),offset,q,role,status,contestParticipant);
+    }
+    @GetMapping("/api/admin/infom4th-status")
+    Object infom4thStatus(Authentication auth) {
+        return users.infom4thStatus(Actor.of(auth));
     }
     /** One user's profile, activity and every audit entry they made or that concerns them. */
     @GetMapping("/api/admin/users/{id}")
@@ -33,7 +38,10 @@ public class AdminController {
     Object bulk(Authentication auth,@RequestBody Map<String,Object> body) {
         String reason=Api.text(body,"reason",2000);
         Api.require(body.get("users") instanceof List<?> l && !l.isEmpty() && l.size()<=300,HttpStatus.BAD_REQUEST,"Send 1-300 users");
-        return users.bulk(Actor.of(auth),(List<?>)body.get("users"),reason);
+        boolean sendEmail=Boolean.TRUE.equals(body.get("sendEmail"));
+        boolean contestParticipant=body.get("contestParticipant") instanceof Boolean b ? b : sendEmail;
+        String contestTitle=body.get("contestTitle") instanceof String t ? t.trim() : null;
+        return users.bulk(Actor.of(auth),(List<?>)body.get("users"),reason,sendEmail,contestParticipant,contestTitle);
     }
     @GetMapping("/api/admin/audit")
     Object audit(Authentication auth,@RequestParam(defaultValue="0") long after,@RequestParam(required=false) String type,
