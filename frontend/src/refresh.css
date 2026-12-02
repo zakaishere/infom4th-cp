@@ -296,3 +296,109 @@ table.problem-table { border-collapse: separate; border-spacing: 0 6px; }
 .bar-row { display: grid; grid-template-columns: minmax(90px, 9rem) 1fr auto; align-items: center; gap: 0.6rem; }
 .bar-track { height: 10px; background: var(--card-2); }
 .bar-track > div { height: 100%; background: var(--primary); border-radius: 0 4px 4px 0; min-width: 2px; }
+
+/* Home — Featured Contest Spotlight (Option A) */
+.home-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.1rem;
+}
+.contest-spotlight {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.15fr) minmax(300px, 1fr);
+  padding: 0;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--contest-accent, var(--primary)) 40%, var(--line));
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.24);
+}
+.contest-spotlight.live {
+  border-color: var(--ok);
+  box-shadow: 0 0 0 1px var(--ok), 0 14px 40px color-mix(in srgb, var(--ok) 22%, transparent);
+}
+.spotlight-media {
+  position: relative;
+  min-height: 250px;
+  background: var(--contest-gradient, linear-gradient(125deg, #072b3b 0%, #0b5a6d 55%, #00a8c8 130%));
+  overflow: hidden;
+}
+.spotlight-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.spotlight-fallback {
+  height: 100%;
+  padding: 1.75rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  color: #fff;
+}
+.spotlight-fallback h2 { margin: 0.25rem 0 0; color: #fff; }
+.spotlight-media-badge {
+  position: absolute;
+  top: 0.85rem;
+  left: 0.85rem;
+  z-index: 2;
+}
+.spotlight-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.45rem 1.6rem;
+}
+.spotlight-title {
+  margin: 0;
+  font-size: clamp(1.45rem, 2.5vw, 2rem);
+  line-height: 1.15;
+}
+.spotlight-clock-box {
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface-2, #0b2633) 75%, transparent);
+  border: 1px solid var(--line);
+}
+.spotlight-clock {
+  font-family: var(--font-mono);
+  font-size: clamp(1.6rem, 3vw, 2.2rem);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  margin-top: 0.15rem;
+}
+.contest-spotlight.live .spotlight-clock { color: var(--ok); }
+.spotlight-manual-msg {
+  font-weight: 700;
+  font-size: 1.1rem;
+  color: #35c7e8;
+  margin-top: 0.2rem;
+}
+.spotlight-actions {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.spotlight-actions .btn { min-height: 42px; padding: 0 1.2rem; }
+.readiness-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-top: 1rem;
+}
+.readiness-tile {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.9rem 1.1rem;
+}
+@media (max-width: 860px) {
+  .contest-spotlight { grid-template-columns: 1fr; }
+  .spotlight-media { min-height: 190px; }
+  .readiness-strip { grid-template-columns: 1fr; }
+}

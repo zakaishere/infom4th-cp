@@ -63,6 +63,10 @@ public class CompetitionController {
         if(now)contests.control(Actor.of(auth),run,Map.of("action","start-now","reason",Api.optional(body,"reason","Started immediately",2000)));
         return Map.of("runId",run);
     }
+    @PostMapping("/api/manage/competitions/{id}/reschedule")
+    Object reschedule(Authentication auth,@PathVariable UUID id,@RequestBody Map<String,Object> body) {
+        contests.reschedule(Actor.of(auth),id,body);return Map.of("ok",true);
+    }
     /** Languages and whether judges can currently run them; used by problem and contest forms. */
     @GetMapping("/api/languages")
     Object languages(){return views.languages();}

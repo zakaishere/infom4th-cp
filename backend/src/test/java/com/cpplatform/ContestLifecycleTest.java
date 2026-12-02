@@ -723,14 +723,19 @@ class ContestLifecycleTest {
         var badTheme=assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 ()->contests.edit(owner.actor,contest,Map.of("theme","neon")));
         assertEquals(400,badTheme.getStatusCode().value());
-        var locked=assertThrows(org.springframework.web.server.ResponseStatusException.class,
-                ()->contests.edit(owner.actor,contest,Map.of("durationSeconds",7200)));
-        assertEquals(409,locked.getStatusCode().value());
+        // Configuration (like duration) stays editable before the contest starts and syncs the pending run.
+        contests.edit(owner.actor,contest,Map.of("durationSeconds",7200));
+        assertEquals(7200,((Number)db.one("SELECT duration_seconds FROM competition_versions WHERE competition_id=? ORDER BY version_number DESC LIMIT 1",contest).get("duration_seconds")).intValue());
+        var pendingRun=db.one("SELECT id,starts_at,ends_at FROM contest_runs WHERE competition_id=? AND kind='OFFICIAL'",contest);
+        assertEquals(7200,java.time.Duration.between(Api.time(pendingRun.get("starts_at")),Api.time(pendingRun.get("ends_at"))).getSeconds());
 
-        UUID run=(UUID)db.one("SELECT id FROM contest_runs WHERE competition_id=? AND kind='OFFICIAL'",contest).get("id");
+        UUID run=(UUID)pendingRun.get("id");
         control(owner,run,"start-now");
         var started=assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 ()->contests.edit(owner.actor,contest,Map.of("title","Too late")));
         assertEquals(409,started.getStatusCode().value());
+        var startedDuration=assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->contests.edit(owner.actor,contest,Map.of("durationSeconds",3600)));
+        assertEquals(409,startedDuration.getStatusCode().value());
     }
 }
