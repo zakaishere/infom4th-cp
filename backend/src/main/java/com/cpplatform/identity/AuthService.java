@@ -43,15 +43,47 @@ public class AuthService {
     /** Administrator-created account (bulk import); no session is issued. */
     @Transactional
     public UUID createAccount(String email,String handle,String displayName,String password,String role) {
+        return createAccount(email,handle,displayName,password,role,false);
+    }
+    /** Administrator-created Arena-only account with optional contest_participant flag. */
+    @Transactional
+    public UUID createAccount(String email,String handle,String displayName,String password,String role,boolean contestParticipant) {
         Map<String,Object> body=Map.of("email",email,"handle",handle,"displayName",displayName,"password",password);
         Api.require(handle.matches("[A-Za-z0-9_]{3,32}"),HttpStatus.BAD_REQUEST,"Invalid handle");
         String normalized=email(body);
         Api.require(!db.exists("SELECT EXISTS(SELECT 1 FROM users WHERE email=? OR lower(handle)=lower(?))",normalized,handle),HttpStatus.CONFLICT,"Email or handle already exists");
-        UUID user=db.id("INSERT INTO users(email,handle,display_name,password_hash) VALUES (?,?,?,?) RETURNING id",
-                normalized,handle,Api.text(body,"displayName",100),passwords.encode(password(body)));
+        UUID user=db.id("INSERT INTO users(email,handle,display_name,password_hash,contest_participant) VALUES (?,?,?,?,?) RETURNING id",
+                normalized,handle,Api.text(body,"displayName",100),passwords.encode(password(body)),contestParticipant);
         db.jdbc.update("INSERT INTO user_roles(user_id,role_code) VALUES (?,'PARTICIPANT')",user);
         if(role!=null && !role.equals("PARTICIPANT"))db.jdbc.update("INSERT INTO user_roles(user_id,role_code) VALUES (?,?)",user,role);
         return user;
+    }
+    /**
+     * Links (or reuses) an existing InfoM4th member by idp_subject without creating a local
+     * password account, and optionally flags them as a contest participant.
+     */
+    @Transactional
+    public Map<String,Object> linkInfoM4thMember(String sub,String email,boolean emailVerified,String name,String preferredUsername,boolean contestParticipant) {
+        UUID userId=resolveOidcUser(sub,email,emailVerified,name,preferredUsername,null,null);
+        if(contestParticipant) {
+            db.jdbc.update("UPDATE users SET contest_participant=true,updated_at=now() WHERE id=?",userId);
+        }
+        return db.one("SELECT id,handle,display_name,email FROM users WHERE id=?",userId);
+    }
+    /**
+     * Issues a one-time password-setup token in password_reset_tokens for a local Arena account
+     * (strictly idp_subject IS NULL). Only the SHA-256 digest is stored; the raw token is returned once.
+     */
+    @Transactional
+    public String issueSetupToken(UUID userId,int expiresHours) {
+        int hours=Math.max(1,Math.min(168,expiresHours));
+        var row=db.one("SELECT idp_subject FROM users WHERE id=?",userId);
+        Api.require(row.get("idp_subject")==null,HttpStatus.BAD_REQUEST,"InfoM4th accounts do not use local Arena passwords");
+        String token=Tokens.random();
+        db.jdbc.update("UPDATE password_reset_tokens SET used_at=now() WHERE user_id=? AND used_at IS NULL",userId);
+        db.jdbc.update("INSERT INTO password_reset_tokens VALUES (?,?,now()+(? * interval '1 hour'),NULL)",
+                Tokens.digest(token),userId,hours);
+        return token;
     }
     @Transactional
     public Map<String,Object> login(Map<String,Object> body) {

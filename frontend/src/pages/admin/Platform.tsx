@@ -4,7 +4,9 @@ import { useAction, useData } from "../../app";
 import { Badge, Empty, ErrorBox, Field, LANGUAGE_NAMES, Loading, ReasonDialog, Stat, UserLink, ago, when } from "../../ui";
 
 type ImportRow = { email: string; handle: string; displayName?: string; role?: string };
-type ImportResult = ImportRow & { status: string; error?: string; password?: string };
+type ImportResult = ImportRow & { status: string; error?: string; password?: string; mailStatus?: string; mailError?: string; infom4thMember?: boolean; contestParticipant?: boolean };
+type MailQuota = { dailyLimit: number; usedToday: number; remainingToday: number; transport: string };
+type BulkResponse = { created: number; linked?: number; mailQueued?: number; mailError?: string; mailQuota?: MailQuota; results: ImportResult[] };
 
 /** Accepts CSV with a header (email,handle,displayName,role) or plain rows in that column order. */
 function parseUsers(text: string): ImportRow[] {
@@ -22,8 +24,8 @@ function parseUsers(text: string): ImportRow[] {
 }
 
 function download(name: string, rows: ImportResult[]) {
-  const csv = ["email,handle,displayName,role,password,status,error",
-    ...rows.map((r) => [r.email, r.handle, r.displayName ?? "", r.role ?? "", r.password ?? "", r.status, r.error ?? ""].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))].join("\n");
+  const csv = ["email,handle,displayName,role,password,status,mailStatus,error",
+    ...rows.map((r) => [r.email, r.handle, r.displayName ?? "", r.role ?? "", r.password ?? "", r.status, r.mailStatus ?? "", r.error ?? r.mailError ?? ""].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))].join("\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
   const a = document.createElement("a"); a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -32,17 +34,26 @@ function download(name: string, rows: ImportResult[]) {
 function BulkImport({ onDone }: { onDone: () => void }) {
   const [text, setText] = useState("");
   const [contest, setContest] = useState("");
-  const [results, setResults] = useState<ImportResult[] | null>(null);
+  const [flagContest, setFlagContest] = useState(true);
+  const [sendEmail, setSendEmail] = useState(true);
+  const [response, setResponse] = useState<BulkResponse | null>(null);
   const [confirming, setConfirming] = useState(false);
   const contests = useData<{ id: string; title: string; status: string }[]>("/api/manage/competitions");
+  const im4 = useData<{ enabled: boolean; setupLinkHours: number }>("/api/admin/infom4th-status");
   const { busy, run } = useAction();
   const rows = parseUsers(text);
   const open = (contests.data ?? []).filter((c) => !["RUNNING", "FINISHED", "ARCHIVED"].includes(c.status));
+  const selectedContest = open.find((c) => c.id === contest);
+  const im4Enabled = !!im4.data?.enabled;
+  const effectiveSendEmail = im4Enabled && sendEmail;
+  const results = response?.results ?? null;
   return (
     <section className="card stack">
       <h3 style={{ margin: 0 }}>Import users</h3>
       <p className="small muted" style={{ margin: 0 }}>Paste CSV or upload a .csv file with columns <code>email,handle,displayName,role</code> (header optional; role is PARTICIPANT, MODERATOR or ADMIN).
-        Passwords are generated and shown once — download them before leaving this page.</p>
+        {im4Enabled
+          ? " Existing InfoM4th members are detected automatically (no duplicate password account is created). New Arena-only accounts receive a one-time password-setup link via InfoM4th."
+          : " Passwords are generated and shown once — download them before leaving this page."}</p>
       <div className="grid grid-2">
         <textarea rows={6} className="mono" value={text} onChange={(e) => setText(e.target.value)} placeholder={"email,handle,displayName\nali@school.ma,ali_b,Ali B.\nsara@school.ma,sara_k,Sara K."} />
         <div className="stack">
@@ -50,7 +61,15 @@ function BulkImport({ onDone }: { onDone: () => void }) {
           <Field label="Also register them in a contest (optional)" hint="Individual contests that have not started.">
             <select value={contest} onChange={(e) => setContest(e.target.value)}><option value="">— none —</option>{open.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select>
           </Field>
-          <div className="row"><button className="primary" disabled={busy || rows.length === 0 || rows.length > 300} onClick={() => setConfirming(true)}>Create {rows.length} account{rows.length === 1 ? "" : "s"}</button>
+          <label className="row small" style={{ gap: 8, cursor: "pointer" }}>
+            <input type="checkbox" checked={flagContest} onChange={(e) => setFlagContest(e.target.checked)} />
+            <span>Flag imported accounts as <strong>contest participants</strong></span>
+          </label>
+          <label className="row small" style={{ gap: 8, cursor: im4Enabled ? "pointer" : "not-allowed", opacity: im4Enabled ? 1 : 0.6 }}>
+            <input type="checkbox" disabled={!im4Enabled} checked={effectiveSendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+            <span>Send password-setup link via InfoM4th mail ({im4.data?.setupLinkHours ?? 72}h expiry){!im4Enabled && " — InfoM4th integration not configured"}</span>
+          </label>
+          <div className="row"><button className="primary" disabled={busy || rows.length === 0 || rows.length > 300} onClick={() => setConfirming(true)}>Import {rows.length} account{rows.length === 1 ? "" : "s"}</button>
             {rows.length > 300 && <span className="small" style={{ color: "var(--danger)" }}>Maximum 300 per import</span>}</div>
         </div>
       </div>
@@ -61,19 +80,46 @@ function BulkImport({ onDone }: { onDone: () => void }) {
       )}
       {results && (
         <div className="stack">
-          <div className="row-between"><strong>{results.filter((r) => r.status === "CREATED").length} created, {results.filter((r) => r.status !== "CREATED").length} failed</strong>
-            <button className="primary small" onClick={() => download("accounts.csv", results)}>Download CSV with passwords</button></div>
-          <div className="table-wrap"><table><thead><tr><th>Handle</th><th>Email</th><th>Result</th><th>Password</th></tr></thead>
+          <div className="row-between">
+            <div className="stack" style={{ gap: 2 }}>
+              <strong>
+                {results.filter((r) => r.status === "CREATED").length} created
+                {results.some((r) => r.status === "LINKED_INFOM4TH") ? `, ${results.filter((r) => r.status === "LINKED_INFOM4TH").length} InfoM4th members linked` : ""}
+                {response?.mailQueued ? `, ${response.mailQueued} emails queued` : ""}
+                {results.some((r) => r.status === "ERROR") ? `, ${results.filter((r) => r.status === "ERROR").length} failed` : ""}
+              </strong>
+              {response?.mailQuota && (
+                <span className="small muted">
+                  InfoM4th mail quota today: {response.mailQuota.usedToday}/{response.mailQuota.dailyLimit} used ({response.mailQuota.remainingToday} remaining, transport: {response.mailQuota.transport})
+                </span>
+              )}
+              {response?.mailError && <span className="small" style={{ color: "var(--danger)" }}>Mail queueing error: {response.mailError}</span>}
+            </div>
+            <button className="primary small" onClick={() => download("accounts.csv", results)}>Download CSV</button>
+          </div>
+          <div className="table-wrap"><table><thead><tr><th>Handle</th><th>Email</th><th>Account</th><th>Email status</th>{results.some((r) => r.password) && <th>Password</th>}</tr></thead>
             <tbody>{results.map((r, i) => <tr key={i}><td className="mono small">{r.handle}</td><td className="small">{r.email}</td>
-              <td>{r.status === "CREATED" ? <Badge tone="ok">Created</Badge> : <Badge tone="bad">{r.error ?? r.status}</Badge>}</td><td className="mono small">{r.password ?? ""}</td></tr>)}</tbody></table></div>
+              <td>{r.status === "CREATED" ? <Badge tone="ok">Created (Arena)</Badge>
+                : r.status === "LINKED_INFOM4TH" ? <Badge tone="info">InfoM4th member</Badge>
+                : <Badge tone="bad">{r.error ?? r.status}</Badge>}</td>
+              <td>{r.mailStatus === "QUEUED" ? <Badge tone="ok">Queued</Badge>
+                : r.mailStatus === "FAILED" ? <Badge tone="bad">Failed</Badge>
+                : <span className="small muted">—</span>}</td>
+              {results.some((x) => x.password) && <td className="mono small">{r.password ?? ""}</td>}</tr>)}</tbody></table></div>
         </div>
       )}
-      {confirming && <ReasonDialog title={`Create ${rows.length} accounts`} confirm="Create accounts" onClose={() => setConfirming(false)}
+      {confirming && <ReasonDialog title={`Import ${rows.length} accounts`} confirm={effectiveSendEmail ? "Import & queue emails" : "Create accounts"} onClose={() => setConfirming(false)}
         onSubmit={(reason) => run(async () => {
-          const r = await post<{ results: ImportResult[] }>("/api/admin/users/bulk", { reason, users: rows });
-          const created = r.results.filter((x) => x.status === "CREATED");
-          if (contest && created.length) await post("/api/manage/competitions/" + contest + "/participants", { users: created.map((x) => x.handle) });
-          setResults(r.results); setConfirming(false); setText(""); onDone();
+          const r = await post<BulkResponse>("/api/admin/users/bulk", {
+            reason,
+            users: rows,
+            sendEmail: effectiveSendEmail,
+            contestParticipant: flagContest,
+            contestTitle: selectedContest?.title,
+          });
+          const ready = r.results.filter((x) => x.status === "CREATED" || x.status === "LINKED_INFOM4TH");
+          if (contest && ready.length) await post("/api/manage/competitions/" + contest + "/participants", { users: ready.map((x) => x.handle) });
+          setResponse(r); setConfirming(false); setText(""); onDone();
         }, "Import finished")} />}
     </section>
   );
@@ -89,7 +135,7 @@ const ROLES: Record<string, { label: string; tone: string; help: string }> = {
 const ROLE_ORDER = ["SUPER_ADMIN", "ADMIN", "MODERATOR", "PARTICIPANT"];
 const mainRole = (roles: string[]) => ROLE_ORDER.find((r) => roles.includes(r)) ?? "PARTICIPANT";
 
-type UserRow = { id: string; email: string; handle: string; display_name: string; status: string; roles: string[]; created_at: string; last_seen_at: string | null; submissions: number };
+type UserRow = { id: string; email: string; handle: string; display_name: string; status: string; contest_participant?: boolean; infom4th_member?: boolean; roles: string[]; created_at: string; last_seen_at: string | null; submissions: number };
 type RoleChange = { id: string; handle: string; from: string; to: string };
 type StatusChange = { id: string; handle: string; status: string };
 
@@ -118,12 +164,14 @@ export function Users({ importOpen = false }: { importOpen?: boolean }) {
   const [q, setQ] = useState("");
   const [role, setRole] = useState("");
   const [status, setStatus] = useState("");
+  const [contestFlag, setContestFlag] = useState("");
   const [importing, setImporting] = useState(importOpen);
   const [roleChange, setRoleChange] = useState<RoleChange | null>(null);
   const [statusChange, setStatusChange] = useState<StatusChange | null>(null);
   useEffect(() => { const t = setTimeout(() => { setQ(search.trim()); setOffset(0); }, 300); return () => clearTimeout(t); }, [search]);
   const params = new URLSearchParams({ offset: String(offset) });
   if (q) params.set("q", q); if (role) params.set("role", role); if (status) params.set("status", status);
+  if (contestFlag) params.set("contestParticipant", contestFlag);
   const users = useData<{ total: number; users: UserRow[]; roleCounts: { role: string; count: number }[] }>("/api/admin/users?" + params);
   const counts = Object.fromEntries((users.data?.roleCounts ?? []).map((c) => [c.role, c.count]));
   const total = users.data?.total ?? 0;
@@ -144,7 +192,9 @@ export function Users({ importOpen = false }: { importOpen?: boolean }) {
           <option value="">All roles</option>{ROLE_ORDER.map((r) => <option key={r} value={r}>{r === "PARTICIPANT" ? "Participants only" : ROLES[r].label}</option>)}</select></Field>
         <Field label="Status"><select value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
           <option value="">Any status</option><option value="ACTIVE">Active</option><option value="SUSPENDED">Suspended</option><option value="DISABLED">Disabled</option></select></Field>
-        {(search || role || status) && <button className="small" onClick={() => { setSearch(""); setRole(""); setStatus(""); }}>Clear filters</button>}
+        <Field label="Contest flag"><select value={contestFlag} onChange={(e) => { setContestFlag(e.target.value); setOffset(0); }}>
+          <option value="">All accounts</option><option value="true">Contest participants</option><option value="false">Regular accounts</option></select></Field>
+        {(search || role || status || contestFlag) && <button className="small" onClick={() => { setSearch(""); setRole(""); setStatus(""); setContestFlag(""); }}>Clear filters</button>}
       </div>
       <ErrorBox error={users.error} />
       {users.loading ? <Loading /> : !users.data?.users.length ? <Empty>No user matches these filters.</Empty> : (
@@ -154,7 +204,14 @@ export function Users({ importOpen = false }: { importOpen?: boolean }) {
             const current = mainRole(u.roles);
             return (
               <tr key={u.id}>
-                <td><a href={"#/admin/users/" + u.id}><strong>{u.display_name}</strong></a><div className="small muted"><UserLink handle={u.handle} /> · {u.email}</div></td>
+                <td>
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <a href={"#/admin/users/" + u.id}><strong>{u.display_name}</strong></a>
+                    {u.contest_participant && <Badge tone="warn">Contest</Badge>}
+                    {u.infom4th_member && <Badge tone="info">InfoM4th</Badge>}
+                  </div>
+                  <div className="small muted"><UserLink handle={u.handle} /> · {u.email}</div>
+                </td>
                 <td><RoleBadge role={current} /></td>
                 <td><Badge tone={u.status === "ACTIVE" ? "ok" : "bad"}>{u.status}</Badge></td>
                 <td className="small">{u.submissions}</td>
