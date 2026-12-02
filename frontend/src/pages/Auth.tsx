@@ -164,10 +164,6 @@ export default function AuthPage() {
         <div>
           <div className="eyebrow" style={{ color: "#35c7e8" }}>InfoM4th competitive programming</div>
           <h1>Think fast.<br />Code clean.<br />Get accepted.</h1>
-          <p style={{ maxWidth: 460, color: "#cfeaf1" }}>
-            Official contests with ICPC scoring, sandboxed judging, live standings and clarifications —
-            plus practice problems to sharpen your skills between rounds.
-          </p>
         </div>
         <small style={{ color: "#9fc6d1" }}>Contest time always follows the server clock.</small>
       </section>
