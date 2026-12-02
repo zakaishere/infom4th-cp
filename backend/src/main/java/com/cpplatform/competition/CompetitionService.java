@@ -446,6 +446,48 @@ public class CompetitionService {
         db.audit(actor.id(),"PARTICIPANTS_REGISTER","competition",competition,results.size()+" requested");
         return results;
     }
+    /**
+     * Organizer registration/invitation of existing teams by team ID (team contests, including private contests).
+     * Before scheduling, rows wait in registrations and join the official run at schedule time;
+     * after scheduling they join immediately, until the contest ends.
+     */
+    @Transactional
+    public List<Map<String,Object>> registerTeams(Actor actor,UUID competition,List<UUID> teamIds) {
+        access.competition(actor,competition,false);
+        var c=db.one("SELECT * FROM competitions WHERE id=? FOR UPDATE",competition);
+        Api.require(!List.of("FINISHED","ARCHIVED").contains(c.get("status")),HttpStatus.CONFLICT,"The contest has ended");
+        var v=version(competition);
+        Api.require("TEAM".equals(v.get("mode")),HttpStatus.BAD_REQUEST,"This is an individual contest");
+        int maxTeamSize=((Number)v.get("max_team_size")).intValue();
+        var runs=db.jdbc.queryForList("SELECT * FROM contest_runs WHERE competition_id=? AND kind='OFFICIAL'",competition);
+        if(!runs.isEmpty())Api.require(Instant.now().isBefore(Api.time(runs.get(0).get("ends_at"))),HttpStatus.CONFLICT,"The contest has ended");
+        UUID runId=runs.isEmpty()?null:(UUID)runs.get(0).get("id");
+        List<Map<String,Object>> results=new ArrayList<>();
+        for(UUID teamId:teamIds) {
+            var row=new LinkedHashMap<String,Object>();row.put("teamId",teamId);results.add(row);
+            var teams=db.jdbc.queryForList("SELECT id,name FROM teams WHERE id=? FOR UPDATE",teamId);
+            if(teams.isEmpty()){row.put("status","NOT_FOUND");continue;}
+            row.put("team",teams.get(0).get("name"));
+            if(db.exists("SELECT EXISTS(SELECT 1 FROM registrations WHERE competition_id=? AND team_id=?)",competition,teamId)){row.put("status","ALREADY_REGISTERED");continue;}
+            var members=db.jdbc.queryForList("SELECT m.user_id FROM team_members m JOIN users u ON u.id=m.user_id WHERE m.team_id=? AND u.status='ACTIVE'",teamId);
+            long total=db.jdbc.queryForObject("SELECT count(*) FROM team_members WHERE team_id=?",Long.class,teamId);
+            if(members.isEmpty() || total>maxTeamSize){row.put("status","INVALID_SIZE");continue;}
+            if(members.size()!=total){row.put("status","INACTIVE_MEMBER");continue;}
+            boolean conflict=false;
+            for(var m:members) {
+                UUID uid=(UUID)m.get("user_id");
+                if(runId!=null && db.exists("SELECT EXISTS(SELECT 1 FROM run_entry_members WHERE run_id=? AND user_id=?)",runId,uid)) {conflict=true;break;}
+                if(runId==null && db.exists("SELECT EXISTS(SELECT 1 FROM registrations r JOIN team_members tm ON tm.team_id=r.team_id WHERE r.competition_id=? AND tm.user_id=?)",competition,uid)) {conflict=true;break;}
+            }
+            if(conflict){row.put("status","MEMBER_CONFLICT");continue;}
+            db.jdbc.update("INSERT INTO registrations(competition_id,team_id,status,decided_by) VALUES (?,?,'APPROVED',?)",competition,teamId,actor.id());
+            for(var m:members) db.jdbc.update("INSERT INTO competition_invitations VALUES (?,?,?) ON CONFLICT DO NOTHING",competition,m.get("user_id"),actor.id());
+            if(runId!=null) addTeam(runId,teamId,maxTeamSize);
+            row.put("status","REGISTERED");
+        }
+        db.audit(actor.id(),"TEAMS_REGISTER","competition",competition,results.size()+" requested");
+        return results;
+    }
     private void addIndividual(UUID run,UUID user) {
         var u=db.one("SELECT display_name,status FROM users WHERE id=?",user);
         Api.require("ACTIVE".equals(u.get("status")),HttpStatus.CONFLICT,"Participant is inactive");
@@ -465,7 +507,10 @@ public class CompetitionService {
         boolean jury=access.jury(actor,(UUID)r.get("competition_id"));
         boolean member=db.exists("SELECT EXISTS(SELECT 1 FROM run_entry_members WHERE run_id=? AND user_id=?)",run,actor.id());
         if("REHEARSAL".equals(r.get("kind")))Api.require(jury||member,HttpStatus.FORBIDDEN,"Private rehearsal");
-        else Api.require(jury || member || (r.get("published_at")!=null && !"PRIVATE".equals(r.get("visibility"))),HttpStatus.FORBIDDEN,"Private contest");
+        else {
+            boolean invited=!releasedProblems && db.exists("SELECT EXISTS(SELECT 1 FROM competition_invitations WHERE competition_id=? AND user_id=?)",r.get("competition_id"),actor.id());
+            Api.require(jury || member || (r.get("published_at")!=null && (!"PRIVATE".equals(r.get("visibility")) || invited)),HttpStatus.FORBIDDEN,"Private contest");
+        }
         if(releasedProblems)Api.require(jury || !Instant.now().isBefore(Api.time(r.get("starts_at"))),HttpStatus.FORBIDDEN,"Problems are not released");
         return r;
     }
