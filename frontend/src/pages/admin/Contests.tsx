@@ -645,11 +645,42 @@ export function ContestDetail({ id }: { id: string }) {
                 </div>
               </form>
             ) : official.status === "PENDING" ? (
-              <div className="row" style={{ gap: "0.75rem" }}>
-                <button className="primary" disabled={busy || c.problems.length === 0} onClick={() => setControlRun({ id: official.id, action: "start-now" })}>
-                  Start contest now ({length})
-                </button>
-                <button type="button" onClick={copyLobbyLink}>Copy lobby link</button>
+              <div className="stack" style={{ gap: "1rem" }}>
+                <div className="row" style={{ gap: "0.75rem", flexWrap: "wrap" }}>
+                  <button className="primary" disabled={busy || c.problems.length === 0} onClick={() => setControlRun({ id: official.id, action: "start-now" })}>
+                    Start contest now ({length})
+                  </button>
+                  <button type="button" onClick={copyLobbyLink}>Copy lobby link</button>
+                </div>
+                <form className="card-flat stack" onSubmit={(e) => {
+                  e.preventDefault();
+                  run(async () => {
+                    const startMs = fromZoneInput(startsAt);
+                    const payload = launchMode === "manual"
+                      ? { manualStart: true, visibility }
+                      : { manualStart: false, startsAt: new Date(startMs).toISOString(), visibility };
+                    await post("/api/manage/competitions/" + id + "/reschedule", payload);
+                    refresh();
+                  }, launchMode === "manual" ? "Switched to manual start (registration open)" : "Start time & visibility updated");
+                }}>
+                  <strong className="small">Reschedule start time or visibility</strong>
+                  <div className="launch">
+                    <button type="button" className={"option" + (launchMode === "manual" ? " active" : "")} onClick={() => setLaunchMode("manual")}>
+                      <strong>Manual start (registration open)</strong><span className="small muted">Contest waits until you click Start contest now.</span>
+                    </button>
+                    <button type="button" className={"option" + (launchMode !== "manual" ? " active" : "")} onClick={() => setLaunchMode("scheduled")}>
+                      <strong>Scheduled date &amp; time</strong><span className="small muted">Auto-starts at the date &amp; time below.</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-2">
+                    {launchMode !== "manual" && <Field label={`Start (${localTimeZone()})`}><input type="datetime-local" required value={startsAt} onChange={(e) => setStartsAt(e.target.value)} /></Field>}
+                    <Field label="Who can see it"><select value={visibility} onChange={(e) => setVisibility(e.target.value)}>
+                      <option value="PUBLIC">Public: listed for everyone</option><option value="UNLISTED">Unlisted: link only</option><option value="PRIVATE">Private: invited users only</option></select></Field>
+                  </div>
+                  <div>
+                    <button className="small primary" disabled={busy || (launchMode !== "manual" && !(fromZoneInput(startsAt) > serverNow()))}>Save schedule</button>
+                  </div>
+                </form>
               </div>
             ) : (
               <div className="notice small">The official contest {official.status === "RUNNING" ? "is currently live" : "has finished"}.</div>
@@ -678,10 +709,10 @@ export function ContestDetail({ id }: { id: string }) {
             </details>
           </section>
 
-          {!sealed ? (
+          {canEditDetails ? (
             <section className="card stack">
               <SettingsForm d={c} onSaved={refresh} />
-              <span className="small muted">Name, description, rules, cover and theme are in <strong>Edit details</strong>.</span>
+              <span className="small muted">Changes to duration automatically update any pending official run. Name, description, rules, cover and theme are in <strong>Edit details</strong>.</span>
             </section>
           ) : (
             <section className="card stack">
@@ -691,12 +722,7 @@ export function ContestDetail({ id }: { id: string }) {
                 <div><span className="muted">Scoring</span><div><strong>{c.version.scoring_system ?? "ICPC"}</strong></div></div>
                 <div><span className="muted">Full screen</span><div><strong>{c.version.require_fullscreen ? "Required" : "Optional"}</strong></div></div>
               </div>
-              <span className="small muted">
-                {canEditDetails
-                  ? "Contest details (name, description, rules, cover, theme) can still be edited before the contest starts. Duration, mode, scoring and problems are locked once published."
-                  : "Contest configuration is locked. Contest details can no longer be changed after the contest has started."}
-              </span>
-              {canEditDetails && <div><button type="button" className="small" onClick={() => setEditingDetails(true)}>Edit details</button></div>}
+              <span className="small muted">Contest configuration is locked once the contest has started.</span>
             </section>
           )}
         </div>

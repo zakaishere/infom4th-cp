@@ -91,8 +91,9 @@ public class CompetitionService {
         return value;
     }
     /**
-     * Edits a contest before it starts. The name, description, rules, cover and theme stay editable
-     * after publishing, until the official run starts; the sealed configuration does not.
+     * Edits a contest before it starts. Both presentation and configuration (duration, freeze,
+     * scoring, fullscreen, languages, etc.) stay editable until the official run starts, and any
+     * pending official run's end time is automatically synced when duration changes.
      */
     @Transactional
     public void edit(Actor actor,UUID competition,Map<String,Object> body) {
@@ -102,22 +103,23 @@ public class CompetitionService {
         var v=version(competition);
         boolean sealed=v.get("sealed_at")!=null;
         Api.require(canEditPresentation(v),HttpStatus.CONFLICT,"Contest settings are locked once the contest has started");
-        if(sealed)db.jdbc.queryForList("SELECT set_config('cp.competition_presentation_edit','on',true)");
+        if(sealed) {
+            db.jdbc.queryForList("SELECT set_config('cp.competition_presentation_edit','on',true)");
+            db.jdbc.queryForList("SELECT set_config('cp.competition_prestart_edit','on',true)");
+        }
         if(body.containsKey("title"))db.jdbc.update("UPDATE competitions SET title=? WHERE id=?",Api.text(body,"title",255),competition);
         if(body.containsKey("coverUrl"))db.jdbc.update("UPDATE competitions SET cover_url=? WHERE id=?",coverUrl(body.get("coverUrl")),competition);
         if(body.containsKey("theme"))db.jdbc.update("UPDATE competitions SET theme=? WHERE id=?",contestTheme(body.get("theme")),competition);
         for(var field:Map.of("description","description_md","rules","rules_md").entrySet())
             if(body.containsKey(field.getKey()))db.jdbc.update("UPDATE competition_versions SET "+field.getValue()+"=? WHERE id=?",markdown(body,field.getKey()),v.get("id"));
-        if(sealed) {
-            List<String> locked=body.keySet().stream().filter(CONFIGURATION_FIELDS::contains).sorted().toList();
-            Api.require(locked.isEmpty(),HttpStatus.CONFLICT,"After publishing only the name, description, rules, cover and theme can change ("+String.join(", ",locked)+")");
-            db.audit(actor.id(),"COMPETITION_EDIT","competition",competition,null);return;
-        }
         if(body.containsKey("rated"))db.jdbc.update("UPDATE competitions SET rated=? WHERE id=?",Boolean.TRUE.equals(body.get("rated")),competition);
         if(body.containsKey("format"))db.jdbc.update("UPDATE competition_versions SET contest_format=? WHERE id=?",format(body),v.get("id"));
         if(body.containsKey("mode")) {
             String mode=Api.text(body,"mode",16);
             Api.require(List.of("INDIVIDUAL","TEAM").contains(mode),HttpStatus.BAD_REQUEST,"Invalid competition mode");
+            if(!mode.equals(v.get("mode"))) {
+                Api.require(!db.exists("SELECT EXISTS(SELECT 1 FROM registrations WHERE competition_id=?)",competition),HttpStatus.CONFLICT,"Cannot switch between individual and team mode after participants have registered");
+            }
             int size=mode.equals("TEAM")?Api.number(body,"maxTeamSize",3,1,10):1;
             db.jdbc.update("UPDATE competition_versions SET mode=?,max_team_size=? WHERE id=?",mode,size,v.get("id"));
         } else if(body.containsKey("maxTeamSize") && "TEAM".equals(v.get("mode"))) {
@@ -138,6 +140,16 @@ public class CompetitionService {
             int maxSpanDays=Math.max(1,(int)Math.ceil(nextDuration/(double)DAY));
             Api.require(!db.exists("SELECT EXISTS(SELECT 1 FROM competition_problems WHERE competition_version_id=? AND release_day>?)",v.get("id"),maxSpanDays),HttpStatus.CONFLICT,"Some problems open after day "+maxSpanDays+"; move them to an earlier day first");
             db.jdbc.update("UPDATE competition_versions SET duration_seconds=?,freeze_before_end_seconds=? WHERE id=?",nextDuration,nextFreeze,v.get("id"));
+            // Keep any pending official run's end time aligned with the updated duration.
+            var pendingRuns=db.jdbc.queryForList("SELECT id FROM contest_runs WHERE competition_id=? AND kind='OFFICIAL' AND status='PENDING'",competition);
+            if(!pendingRuns.isEmpty()) {
+                db.jdbc.queryForList("SELECT set_config('cp.run_clock_change','on',true)");
+                for(var pr:pendingRuns) {
+                    UUID runId=(UUID)pr.get("id");
+                    db.jdbc.update("UPDATE contest_runs SET ends_at=starts_at+make_interval(secs=>?) WHERE id=?",nextDuration,runId);
+                    db.jdbc.update("INSERT INTO run_events(run_id,kind) VALUES (?,'RUN_UPDATED')",runId);
+                }
+            }
         }
         if(body.containsKey("publishToPractice"))db.jdbc.update("UPDATE competition_versions SET publish_to_practice=? WHERE id=?",Boolean.TRUE.equals(body.get("publishToPractice")),v.get("id"));
         if(body.containsKey("requireFullscreen"))db.jdbc.update("UPDATE competition_versions SET require_fullscreen=? WHERE id=?",Boolean.TRUE.equals(body.get("requireFullscreen")),v.get("id"));
@@ -318,6 +330,32 @@ public class CompetitionService {
         for(var reg:db.jdbc.queryForList("SELECT * FROM registrations WHERE competition_id=? AND status='APPROVED'",competition))
             if(reg.get("user_id")!=null)addIndividual(run,(UUID)reg.get("user_id"));else addTeam(run,(UUID)reg.get("team_id"),((Number)v.get("max_team_size")).intValue());
         db.audit(actor.id(),"COMPETITION_SCHEDULE","competition",competition,manualStart?"Manual start (registration open)":null);return run;
+    }
+    /** Reschedules a pending official run (change start time, toggle manual start, or change visibility) before it starts. */
+    @Transactional
+    public void reschedule(Actor actor,UUID competition,Map<String,Object> body) {
+        access.competition(actor,competition,true);
+        var c=db.one("SELECT status FROM competitions WHERE id=? FOR UPDATE",competition);
+        Api.require("SCHEDULED".equals(c.get("status")),HttpStatus.CONFLICT,"Only a scheduled contest that has not started yet can be rescheduled");
+        var run=db.one("SELECT * FROM contest_runs WHERE competition_id=? AND kind='OFFICIAL' FOR UPDATE",competition);
+        Api.require("PENDING".equals(run.get("status")) && Instant.now().isBefore(Api.time(run.get("starts_at"))),HttpStatus.CONFLICT,"The contest has already started");
+        if(body.containsKey("visibility")) {
+            String visibility=Api.text(body,"visibility",16);
+            Api.require(List.of("PUBLIC","UNLISTED","PRIVATE").contains(visibility),HttpStatus.BAD_REQUEST,"Invalid visibility");
+            db.jdbc.update("UPDATE competitions SET visibility=? WHERE id=?",visibility,competition);
+        }
+        boolean manual=Boolean.TRUE.equals(body.get("manualStart"));
+        if(body.containsKey("manualStart") || body.containsKey("startsAt")) {
+            Instant start=manual?Instant.now().plusSeconds(3650L*DAY):Api.instant(body.get("startsAt"));
+            Api.require(start.isAfter(Instant.now()),HttpStatus.BAD_REQUEST,"Schedule a future start time");
+            var v=version(competition);
+            long duration=((Number)v.get("duration_seconds")).longValue();
+            db.jdbc.queryForList("SELECT set_config('cp.run_clock_change','on',true)");
+            db.jdbc.update("UPDATE contest_runs SET starts_at=?,ends_at=?,manual_start=? WHERE id=?",
+                    Timestamp.from(start),Timestamp.from(start.plusSeconds(duration)),manual,run.get("id"));
+            db.jdbc.update("INSERT INTO run_events(run_id,kind) VALUES (?,'RUN_UPDATED')",run.get("id"));
+        }
+        db.audit(actor.id(),"COMPETITION_RESCHEDULE","competition",competition,manual?"Switched to manual start":null);
     }
     @Transactional
     public UUID register(Actor actor,UUID competition,UUID team) {
