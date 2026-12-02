@@ -723,9 +723,10 @@ class ContestLifecycleTest {
         var badTheme=assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 ()->contests.edit(owner.actor,contest,Map.of("theme","neon")));
         assertEquals(400,badTheme.getStatusCode().value());
-        // Configuration (like duration) stays editable before the contest starts and syncs the pending run.
-        contests.edit(owner.actor,contest,Map.of("durationSeconds",7200));
+        // Configuration (like duration and languages) stays editable before the contest starts and syncs the pending run.
+        contests.edit(owner.actor,contest,Map.of("durationSeconds",7200,"languages",List.of("CPP","PYTHON")));
         assertEquals(7200,((Number)db.one("SELECT duration_seconds FROM competition_versions WHERE competition_id=? ORDER BY version_number DESC LIMIT 1",contest).get("duration_seconds")).intValue());
+        assertEquals(List.of("CPP","PYTHON"),db.jdbc.queryForList("SELECT language_code FROM competition_version_languages WHERE competition_version_id=(SELECT id FROM competition_versions WHERE competition_id=? ORDER BY version_number DESC LIMIT 1) ORDER BY language_code",String.class,contest));
         var pendingRun=db.one("SELECT id,starts_at,ends_at FROM contest_runs WHERE competition_id=? AND kind='OFFICIAL'",contest);
         assertEquals(7200,java.time.Duration.between(Api.time(pendingRun.get("starts_at")),Api.time(pendingRun.get("ends_at"))).getSeconds());
 

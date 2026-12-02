@@ -157,8 +157,19 @@ public class CompetitionService {
         if(body.containsKey("penalizeCompilationErrors"))db.jdbc.update("UPDATE competition_versions SET penalize_compilation_errors=? WHERE id=?",Boolean.TRUE.equals(body.get("penalizeCompilationErrors")),v.get("id"));
         if(body.containsKey("wrongAttemptPenaltySeconds"))db.jdbc.update("UPDATE competition_versions SET wrong_attempt_penalty_seconds=? WHERE id=?",Api.number(body,"wrongAttemptPenaltySeconds",1200,0,86400),v.get("id"));
         if(body.containsKey("languages")) {
-            db.jdbc.update("DELETE FROM competition_version_languages WHERE competition_version_id=?",v.get("id"));
-            for(String language:Api.languages(body))db.jdbc.update("INSERT INTO competition_version_languages VALUES (?,?)",v.get("id"),language);
+            Set<String> nextLangs=new LinkedHashSet<>(Api.languages(body));
+            Set<String> currentLangs=new HashSet<>(db.jdbc.queryForList("SELECT language_code FROM competition_version_languages WHERE competition_version_id=?",String.class,v.get("id")));
+            for(String removed:currentLangs) {
+                if(!nextLangs.contains(removed)) {
+                    Api.require(!db.exists("SELECT EXISTS(SELECT 1 FROM submissions WHERE competition_version_id=? AND language_code=?)",v.get("id"),removed),
+                            HttpStatus.CONFLICT,"Cannot remove language "+removed+" because submissions already exist in it");
+                    db.jdbc.update("DELETE FROM competition_version_languages WHERE competition_version_id=? AND language_code=?",v.get("id"),removed);
+                }
+            }
+            for(String added:nextLangs) {
+                if(!currentLangs.contains(added))
+                    db.jdbc.update("INSERT INTO competition_version_languages VALUES (?,?) ON CONFLICT DO NOTHING",v.get("id"),added);
+            }
         }
         for(var field:Map.of("registrationOpensAt","registration_opens_at","registrationClosesAt","registration_closes_at").entrySet())
             if(body.containsKey(field.getKey()))db.jdbc.update("UPDATE competition_versions SET "+field.getValue()+"=? WHERE id=?",Timestamp.from(Api.instant(body.get(field.getKey()))),v.get("id"));
