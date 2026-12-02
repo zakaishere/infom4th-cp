@@ -29,7 +29,25 @@ public class CompetitionQueries {
     }
     public List<Map<String,Object>> participants(Actor actor,UUID competition) {
         access.competition(actor,competition,false);
-        return db.jdbc.queryForList("SELECT r.id,r.status,r.created_at,u.handle,u.display_name,u.email,t.name AS team FROM registrations r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN teams t ON t.id=r.team_id WHERE r.competition_id=? ORDER BY r.created_at",competition);
+        return db.jdbc.queryForList(
+                "SELECT r.id,r.status,r.created_at,r.team_id,u.handle,u.display_name,u.email,t.name AS team,"
+                +"(SELECT string_agg(mu.handle, ', ' ORDER BY m.user_id=t.captain_id DESC, mu.handle) FROM team_members m JOIN users mu ON mu.id=m.user_id WHERE m.team_id=r.team_id) AS members "
+                +"FROM registrations r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN teams t ON t.id=r.team_id WHERE r.competition_id=? ORDER BY r.created_at",
+                competition);
+    }
+    /** Searchable list of teams an organizer can invite/register into a team contest. */
+    public List<Map<String,Object>> teamsForContest(Actor actor,UUID competition,String q) {
+        access.competition(actor,competition,false);
+        String filter=q==null || q.isBlank()?null:q.trim();
+        return db.jdbc.queryForList(
+                "SELECT t.id,t.name,cap.handle AS captain,"
+                +"(SELECT count(*) FROM team_members m WHERE m.team_id=t.id) AS member_count,"
+                +"(SELECT string_agg(mu.handle, ', ' ORDER BY m.user_id=t.captain_id DESC, mu.handle) FROM team_members m JOIN users mu ON mu.id=m.user_id WHERE m.team_id=t.id) AS members,"
+                +"EXISTS(SELECT 1 FROM registrations r WHERE r.competition_id=? AND r.team_id=t.id) AS registered "
+                +"FROM teams t JOIN users cap ON cap.id=t.captain_id "
+                +"WHERE (?::text IS NULL OR t.name ILIKE '%'||?::text||'%' OR EXISTS(SELECT 1 FROM team_members m JOIN users mu ON mu.id=m.user_id WHERE m.team_id=t.id AND (mu.handle ILIKE '%'||?::text||'%' OR mu.email ILIKE '%'||?::text||'%'))) "
+                +"ORDER BY registered ASC, t.created_at DESC LIMIT 100",
+                competition,filter,filter,filter,filter);
     }
     /** Languages and whether judges can currently run them; used by problem and contest forms. */
     public List<Map<String,Object>> languages() {

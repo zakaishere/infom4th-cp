@@ -191,7 +191,7 @@ export function ContestDetail({ id }: { id: string }) {
   const d = useData<Detail>("/api/manage/competitions/" + id, 15000);
   const readiness = useData<{ ready: boolean; errors: string[] }>("/api/manage/competitions/" + id + "/readiness", 15000);
   const lab = useData<{ id?: string; version_id: string; title: string; slug: string; status: string; difficulty?: "EASY" | "MEDIUM" | "HARD"; folder?: string | null }[]>("/api/lab/problems");
-  const participantsData = useData<{ id: string; handle: string | null; display_name: string | null; email: string | null; team: string | null; status: string; created_at?: string }[]>("/api/manage/competitions/" + id + "/participants", 20000);
+  const participantsData = useData<ParticipantRow[]>("/api/manage/competitions/" + id + "/participants", 20000);
 
   const [attach, setAttach] = useState({ versionId: "", label: "", releaseDay: 1 });
   const [dayFilter, setDayFilter] = useState<number>(0);
@@ -583,7 +583,7 @@ export function ContestDetail({ id }: { id: string }) {
 
       {/* TAB 3: PARTICIPANTS */}
       {activeTab === "participants" && (
-        <Participants id={id} mode={c.version.mode} status={c.status} list={participantsData} />
+        <Participants id={id} mode={c.version.mode} maxTeamSize={c.version.max_team_size ?? 3} status={c.status} list={participantsData} />
       )}
 
       {/* TAB 4: LAUNCH & SETTINGS */}
@@ -927,33 +927,133 @@ function RunMonitor({ run: r, problems, onChanged, holdsResults }: { run: Run; p
   );
 }
 
-type ParticipantRow = { id: string; handle: string | null; display_name: string | null; email: string | null; team: string | null; status: string; created_at?: string };
+type ParticipantRow = { id: string; team_id?: string | null; handle: string | null; display_name: string | null; email: string | null; team: string | null; members?: string | null; status: string; created_at?: string };
+type TeamOption = { id: string; name: string; captain: string; member_count: number; members: string | null; registered: boolean };
 
-function Participants({ id, mode, status, list }: { id: string; mode: string; status: string; list: { data?: ParticipantRow[]; loading: boolean; reload: () => void } }) {
+function Participants({ id, mode, maxTeamSize, status, list }: { id: string; mode: string; maxTeamSize: number; status: string; list: { data?: ParticipantRow[]; loading: boolean; reload: () => void } }) {
   const [text, setText] = useState("");
   const [search, setSearch] = useState("");
+  const [teamQuery, setTeamQuery] = useState("");
+  const [debouncedTeamQ, setDebouncedTeamQ] = useState("");
+  const [selectedTeams, setSelectedTeams] = useState<string[]>([]);
   const { busy, run } = useAction();
   const toast = useToast();
+  const ended = ["FINISHED", "ARCHIVED"].includes(status);
   const closed = ["RUNNING", "FINISHED", "ARCHIVED"].includes(status);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedTeamQ(teamQuery.trim()), 250);
+    return () => clearTimeout(t);
+  }, [teamQuery]);
+
+  const teamEndpoint = mode === "TEAM" && !ended
+    ? "/api/manage/competitions/" + id + "/teams" + (debouncedTeamQ ? "?q=" + encodeURIComponent(debouncedTeamQ) : "")
+    : null;
+  const teamsData = useData<TeamOption[]>(teamEndpoint);
+
+  const availableTeams = teamsData.data ?? [];
+  const eligibleTeams = availableTeams.filter((t) => !t.registered && t.member_count >= 1 && t.member_count <= maxTeamSize);
+  const toggleTeam = (teamId: string) =>
+    setSelectedTeams((prev) => (prev.includes(teamId) ? prev.filter((x) => x !== teamId) : [...prev, teamId]));
+
   const rows = (list.data ?? []).filter((p) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
-    return [p.team, p.display_name, p.handle, p.email].filter(Boolean).join(" ").toLowerCase().includes(q);
+    return [p.team, p.members, p.display_name, p.handle, p.email].filter(Boolean).join(" ").toLowerCase().includes(q);
   });
 
   return (
     <section className="card stack" style={{ gap: "1rem" }}>
       <div className="row-between">
         <div>
-          <h3 style={{ margin: 0 }}>Registered participants ({list.data?.length ?? "…"})</h3>
+          <h3 style={{ margin: 0 }}>Registered {mode === "TEAM" ? "teams" : "participants"} ({list.data?.length ?? "…"})</h3>
           <p className="small muted" style={{ margin: "0.2rem 0 0" }}>
-            {mode === "TEAM" ? "Team captains register their teams from the contest lobby." : "Participants can self-register from the lobby, or you can add them in bulk below."}
+            {mode === "TEAM"
+              ? "Invite and register teams below (works for Private, Unlisted, and Public contests). Captains can also self-register for Public/Unlisted contests."
+              : "Participants can self-register from the lobby, or you can add them in bulk below."}
           </p>
         </div>
         {(list.data?.length ?? 0) > 0 && (
-          <input placeholder="Filter participants…" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 260 }} />
+          <input placeholder={mode === "TEAM" ? "Filter teams or members…" : "Filter participants…"} value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 260 }} />
         )}
       </div>
+
+      {mode === "TEAM" && !ended && (
+        <div className="card-flat stack" style={{ gap: "0.75rem" }}>
+          <div className="row-between" style={{ gap: "0.75rem", flexWrap: "wrap" }}>
+            <div>
+              <strong>Invite &amp; register teams</strong>
+              <div className="small muted">Search existing teams by name, captain, or member handle (max team size: {maxTeamSize}).</div>
+            </div>
+            <div className="row" style={{ gap: "0.5rem" }}>
+              {eligibleTeams.length > 0 && (
+                <button
+                  type="button"
+                  className="small ghost"
+                  onClick={() => setSelectedTeams(
+                    eligibleTeams.every((t) => selectedTeams.includes(t.id))
+                      ? selectedTeams.filter((x) => !eligibleTeams.some((t) => t.id === x))
+                      : [...new Set([...selectedTeams, ...eligibleTeams.map((t) => t.id)])],
+                  )}
+                >
+                  {eligibleTeams.every((t) => selectedTeams.includes(t.id)) ? "Unselect shown" : `Select eligible (${eligibleTeams.length})`}
+                </button>
+              )}
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || selectedTeams.length === 0}
+                onClick={() => run(async () => {
+                  const result = await post<{ teamId: string; team?: string; status: string }[]>("/api/manage/competitions/" + id + "/teams", { teamIds: selectedTeams });
+                  const ok = result.filter((r) => r.status === "REGISTERED").length;
+                  const failed = result.filter((r) => r.status !== "REGISTERED");
+                  toast(
+                    failed.length ? "info" : "success",
+                    ok + " team" + (ok === 1 ? "" : "s") + " registered" + (failed.length ? "; " + failed.map((f) => (f.team ?? f.teamId) + " " + f.status.toLowerCase().replace(/_/g, " ")).join(", ") : ""),
+                  );
+                  setSelectedTeams([]);
+                  list.reload();
+                  teamsData.reload();
+                })}
+              >
+                Register selected ({selectedTeams.length})
+              </button>
+            </div>
+          </div>
+          <input
+            placeholder="Search teams by name, captain, or member handle/email…"
+            value={teamQuery}
+            onChange={(e) => setTeamQuery(e.target.value)}
+          />
+          {teamsData.loading ? <Loading /> : availableTeams.length === 0 ? (
+            <div className="small muted">No teams found. Players can create teams from the Teams page first.</div>
+          ) : (
+            <div className="stack" style={{ gap: "0.4rem", maxHeight: 280, overflowY: "auto", paddingRight: 4 }}>
+              {availableTeams.map((t) => {
+                const tooBig = t.member_count > maxTeamSize || t.member_count === 0;
+                const disabled = t.registered || tooBig;
+                const checked = selectedTeams.includes(t.id);
+                return (
+                  <label key={t.id} className="check card" style={{ justifyContent: "space-between", padding: "0.55rem 0.75rem", cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.65 : 1, boxShadow: "none" }}>
+                    <span className="row" style={{ gap: "0.6rem", minWidth: 0 }}>
+                      <input type="checkbox" disabled={disabled} checked={checked} onChange={() => toggleTeam(t.id)} />
+                      <span style={{ minWidth: 0 }}>
+                        <strong>{t.name}</strong>
+                        <span className="small muted" style={{ marginLeft: "0.45rem" }}>Captain @{t.captain}</span>
+                        {t.members && <div className="small muted" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.members}</div>}
+                      </span>
+                    </span>
+                    <span className="row" style={{ gap: "0.4rem", flexShrink: 0 }}>
+                      <span className="tag">{t.member_count} {t.member_count === 1 ? "member" : "members"}</span>
+                      {t.registered ? <Badge tone="ok">Registered</Badge> : tooBig ? <Badge tone="warn">{t.member_count === 0 ? "Empty" : `Exceeds max ${maxTeamSize}`}</Badge> : null}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {mode === "INDIVIDUAL" && !closed && (
         <div className="card-flat row" style={{ alignItems: "flex-end", gap: "0.75rem" }}>
@@ -976,7 +1076,7 @@ function Participants({ id, mode, status, list }: { id: string; mode: string; st
       ) : (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Participant</th><th>Email</th><th>Status</th><th>Registered</th></tr></thead>
+            <thead><tr><th>{mode === "TEAM" ? "Team" : "Participant"}</th><th>{mode === "TEAM" ? "Members" : "Email"}</th><th>Status</th><th>Registered</th></tr></thead>
             <tbody>
               {rows.map((p) => (
                 <tr key={p.id}>
@@ -984,7 +1084,7 @@ function Participants({ id, mode, status, list }: { id: string; mode: string; st
                     <strong>{p.team ?? p.display_name}</strong>
                     {p.handle && <div className="small muted"><UserLink handle={p.handle} /></div>}
                   </td>
-                  <td className="small">{p.email ?? "—"}</td>
+                  <td className="small">{mode === "TEAM" ? (p.members ?? "—") : (p.email ?? "—")}</td>
                   <td><Badge tone="ok">{p.status}</Badge></td>
                   <td className="small muted">{p.created_at ? when(p.created_at) : "—"}</td>
                 </tr>

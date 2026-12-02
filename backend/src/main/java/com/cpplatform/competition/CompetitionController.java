@@ -77,6 +77,13 @@ public class CompetitionController {
     }
     @GetMapping("/api/manage/competitions/{id}/participants")
     Object listParticipants(Authentication auth,@PathVariable UUID id){return views.participants(Actor.of(auth),id);}
+    @GetMapping("/api/manage/competitions/{id}/teams")
+    Object listTeams(Authentication auth,@PathVariable UUID id,@RequestParam(required=false) String q){return views.teamsForContest(Actor.of(auth),id,q);}
+    @PostMapping("/api/manage/competitions/{id}/teams")
+    Object registerTeams(Authentication auth,@PathVariable UUID id,@RequestBody Map<String,Object> body) {
+        Api.require(body.get("teamIds") instanceof List<?> l && !l.isEmpty() && l.size()<=500,HttpStatus.BAD_REQUEST,"Send 1-500 team IDs");
+        return contests.registerTeams(Actor.of(auth),id,((List<?>)body.get("teamIds")).stream().map(Api::uuid).toList());
+    }
     @PutMapping("/api/manage/competitions/{id}/invitations/{user}")
     Object invite(Authentication auth,@PathVariable UUID id,@PathVariable UUID user){contests.invite(Actor.of(auth),id,user);return Map.of("ok",true);}
     @PutMapping("/api/manage/competitions/{id}/staff/{user}")
