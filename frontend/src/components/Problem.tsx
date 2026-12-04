@@ -155,7 +155,6 @@ export function SubmitPanel({ scope, languages, path, disabled, disabledReason, 
       const accepted = await post<{ submissionId: string }>(path, { language, sourceCode: source }, attemptKey);
       submissionAccepted(accepted.submissionId, clicked);
       setAttemptKey(uuid());
-      toast("success", "Submitted. Judging starts as soon as a judge slot is free.");
       onSubmitted();
     } catch (e) {
       toast("error", e instanceof Error ? e.message : "Submission failed");
