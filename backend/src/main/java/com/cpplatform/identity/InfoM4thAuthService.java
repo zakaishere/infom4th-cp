@@ -68,21 +68,15 @@ public class InfoM4thAuthService {
     /** Read-only member match returned by InfoM4th /api/auth/oauth/members/lookup. */
     public record MemberMatch(String sub, String email, String name, String preferredUsername, boolean emailVerified, String memberStatus) {}
 
-    /** Daily mail quota reported by InfoM4th's outbox worker. */
-    public record MailQuota(int dailyLimit, int usedToday, int remainingToday, String transport) {}
-
     /** Result of a batched member lookup against InfoM4th. */
-    public record LookupResult(Map<String, MemberMatch> byEmail, MailQuota mailQuota) {}
-
-    /** Outgoing contest participant email queued through InfoM4th's encrypted mail_outbox. */
-    public record ContestMail(String kind, String to, String url, String name, String handle, String contestTitle, Integer expiresHours) {}
+    public record LookupResult(Map<String, MemberMatch> byEmail) {}
 
     /** True when the legacy ROPC IdP is configured. */
     public boolean enabled() {
         return !tokenUrl.isEmpty() && !jwksUrl.isEmpty() && !issuer.isEmpty() && !clientId.isEmpty();
     }
 
-    /** True when server-to-server InfoM4th integration (member lookup + contest mail) is configured. */
+    /** True when server-to-server InfoM4th member lookup is configured. */
     public boolean integrationEnabled() {
         return !oauthBaseUrl().isEmpty() && !clientId.isEmpty() && !clientSecret.isEmpty();
     }
@@ -116,7 +110,6 @@ public class InfoM4thAuthService {
                 .distinct()
                 .toList();
         Map<String, MemberMatch> byEmail = new LinkedHashMap<>();
-        MailQuota quota = null;
         String endpoint = oauthBaseUrl() + "/members/lookup";
         for (int i = 0; i < unique.size(); i += 40) {
             List<String> chunk = unique.subList(i, Math.min(unique.size(), i + 40));
@@ -140,44 +133,8 @@ public class InfoM4thAuthService {
                     }
                 }
             }
-            MailQuota parsedQuota = parseQuota(root.path("mailQuota"));
-            if (parsedQuota != null) quota = parsedQuota;
         }
-        return new LookupResult(byEmail, quota);
-    }
-
-    /**
-     * Queue contest participant emails via InfoM4th's encrypted mail_outbox.
-     * Chunked into batches of 25 so every request stays well below InfoM4th's 16 KB body cap.
-     */
-    public MailQuota queueContestMail(List<ContestMail> messages) {
-        if (!integrationEnabled()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "InfoM4th integration is not configured");
-        }
-        MailQuota quota = null;
-        String endpoint = oauthBaseUrl() + "/mail/contest-access";
-        for (int i = 0; i < messages.size(); i += 25) {
-            List<ContestMail> chunk = messages.subList(i, Math.min(messages.size(), i + 25));
-            List<Map<String, Object>> serialized = new ArrayList<>(chunk.size());
-            for (ContestMail msg : chunk) {
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("kind", msg.kind());
-                item.put("to", msg.to());
-                item.put("url", msg.url());
-                if (msg.name() != null && !msg.name().isBlank()) item.put("name", msg.name().trim());
-                if (msg.handle() != null && !msg.handle().isBlank()) item.put("handle", msg.handle().trim());
-                if (msg.contestTitle() != null && !msg.contestTitle().isBlank()) item.put("contestTitle", msg.contestTitle().trim());
-                if (msg.expiresHours() != null) item.put("expiresHours", msg.expiresHours());
-                serialized.add(item);
-            }
-            JsonNode root = postJson(endpoint, Map.of(
-                    "client_id", clientId,
-                    "client_secret", clientSecret,
-                    "messages", serialized));
-            MailQuota parsedQuota = parseQuota(root.path("mailQuota"));
-            if (parsedQuota != null) quota = parsedQuota;
-        }
-        return quota;
+        return new LookupResult(byEmail);
     }
 
     private JsonNode postJson(String url, Map<String, Object> bodyMap) {
@@ -203,15 +160,6 @@ public class InfoM4thAuthService {
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Could not reach InfoM4th service");
         }
-    }
-
-    private static MailQuota parseQuota(JsonNode node) {
-        if (node == null || !node.isObject()) return null;
-        return new MailQuota(
-                node.path("dailyLimit").asInt(0),
-                node.path("usedToday").asInt(0),
-                node.path("remainingToday").asInt(0),
-                node.path("transport").asText("unknown"));
     }
 
     /** Exchange credentials at InfoM4th and return the verified identity. */

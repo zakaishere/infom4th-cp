@@ -54,6 +54,19 @@ public class AdminController {
         String contestTitle=body.get("contestTitle") instanceof String t ? t.trim() : null;
         return users.bulk(Actor.of(auth),(List<?>)body.get("users"),reason,sendEmail,contestParticipant,contestTitle);
     }
+    @GetMapping("/api/admin/users/purge-local/preview")
+    Object previewPurgeLocal(Authentication auth,
+                             @RequestParam(defaultValue="true") boolean contestParticipantsOnly,
+                             @RequestParam(defaultValue="false") boolean includeDisabled) {
+        return users.previewPurgeLocal(Actor.of(auth),contestParticipantsOnly,includeDisabled);
+    }
+    @PostMapping("/api/admin/users/purge-local")
+    Object purgeLocal(Authentication auth,@RequestBody Map<String,Object> body) {
+        String reason=Api.text(body,"reason",2000);
+        boolean contestParticipantsOnly=body.get("contestParticipantsOnly") instanceof Boolean b ? b : true;
+        boolean includeDisabled=Boolean.TRUE.equals(body.get("includeDisabled"));
+        return users.purgeLocal(Actor.of(auth),contestParticipantsOnly,includeDisabled,reason);
+    }
     @GetMapping("/api/admin/audit")
     Object audit(Authentication auth,@RequestParam(defaultValue="0") long after,@RequestParam(required=false) String type,
                  @RequestParam(defaultValue="false") boolean latest,@RequestParam(required=false) String actor) {

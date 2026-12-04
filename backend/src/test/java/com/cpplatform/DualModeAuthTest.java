@@ -104,4 +104,57 @@ class DualModeAuthTest {
                 .andReturn().getResponse().getContentAsString();
         assertEquals(createdId, UUID.fromString(JSON.readTree(signedIn).get("userId").asText()));
     }
+
+    @Test
+    void purgeLocalDeletesUnusedDisablesUsedAndPreservesInfoM4thAndStaff() throws Exception {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        var adminSession = auth.register(Map.of("email", "adm_" + suffix + "@example.test", "handle", "adm_" + suffix,
+                "displayName", "Admin", "password", PASSWORD));
+        UUID adminId = (UUID) adminSession.get("userId");
+        db.jdbc.update("INSERT INTO user_roles(user_id,role_code) VALUES (?,'SUPER_ADMIN')", adminId);
+        String token = (String) adminSession.get("accessToken");
+
+        // 1. Unused local contest participant -> should be permanently deleted.
+        UUID unusedId = auth.createAccount("unused_" + suffix + "@example.test", "unused_" + suffix, "Unused", PASSWORD, "PARTICIPANT", true);
+        // 2. Used local contest participant (owns a team as captain -> has history) -> should be disabled & locked, not deleted.
+        UUID usedId = auth.createAccount("used_" + suffix + "@example.test", "used_" + suffix, "Used", PASSWORD, "PARTICIPANT", true);
+        db.jdbc.update("INSERT INTO teams(name,captain_id) VALUES (?,?)", "Team " + suffix, usedId);
+        // 3. InfoM4th SSO member flagged as contest participant -> must NEVER be touched.
+        var im4 = auth.linkInfoM4thMember("sub-" + suffix, "im4_" + suffix + "@example.test", true, "Member", "im4_" + suffix, true);
+        UUID im4Id = (UUID) im4.get("id");
+        // 4. Local staff member flagged as contest participant -> must NEVER be touched.
+        UUID staffId = auth.createAccount("mod_" + suffix + "@example.test", "mod_" + suffix, "Mod", PASSWORD, "MODERATOR", true);
+
+        // Preview first
+        mvc.perform(get("/api/admin/users/purge-local/preview")
+                        .param("contestParticipantsOnly", "true")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.willDelete").value(1))
+                .andExpect(jsonPath("$.willDisable").value(1));
+
+        // Execute purge
+        String purgeBody = JSON.writeValueAsString(Map.of("contestParticipantsOnly", true, "reason", "post-contest cleanup"));
+        mvc.perform(post("/api/admin/users/purge-local")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(purgeBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deleted").value(1))
+                .andExpect(jsonPath("$.disabled").value(1));
+
+        // Unused local account is gone
+        assertEquals(0L, db.jdbc.queryForObject("SELECT count(*) FROM users WHERE id=?", Long.class, unusedId));
+        // Used local account is disabled, password wiped, team preserved, login rejected
+        var usedRow = db.one("SELECT status, password_hash FROM users WHERE id=?", usedId);
+        assertEquals("DISABLED", usedRow.get("status"));
+        assertEquals("!DISABLED!", usedRow.get("password_hash"));
+        assertEquals(1L, db.jdbc.queryForObject("SELECT count(*) FROM teams WHERE captain_id=?", Long.class, usedId));
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(JSON.writeValueAsString(Map.of("email", "used_" + suffix + "@example.test", "password", PASSWORD))))
+                .andExpect(status().isUnauthorized());
+        // InfoM4th member and staff are untouched and still ACTIVE
+        assertEquals("ACTIVE", db.one("SELECT status FROM users WHERE id=?", im4Id).get("status"));
+        assertEquals("ACTIVE", db.one("SELECT status FROM users WHERE id=?", staffId).get("status"));
+    }
 }

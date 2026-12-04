@@ -5,8 +5,7 @@ import { Badge, Empty, ErrorBox, Field, LANGUAGE_NAMES, Loading, Modal, ReasonDi
 
 type ImportRow = { email: string; handle: string; displayName?: string; role?: string };
 type ImportResult = ImportRow & { status: string; error?: string; password?: string; mailStatus?: string; mailError?: string; infom4thMember?: boolean; contestParticipant?: boolean };
-type MailQuota = { dailyLimit: number; usedToday: number; remainingToday: number; transport: string };
-type BulkResponse = { created: number; linked?: number; mailQueued?: number; mailError?: string; mailQuota?: MailQuota; results: ImportResult[] };
+type BulkResponse = { created: number; linked?: number; mailSent?: number; mailQueued?: number; mailError?: string; results: ImportResult[] };
 
 /** Accepts CSV with a header (email,handle,displayName,role) or plain rows in that column order. */
 function parseUsers(text: string): ImportRow[] {
@@ -39,20 +38,23 @@ function BulkImport({ onDone }: { onDone: () => void }) {
   const [response, setResponse] = useState<BulkResponse | null>(null);
   const [confirming, setConfirming] = useState(false);
   const contests = useData<{ id: string; title: string; status: string }[]>("/api/manage/competitions");
-  const im4 = useData<{ enabled: boolean; setupLinkHours: number }>("/api/admin/infom4th-status");
+  const im4 = useData<{ enabled: boolean; mailEnabled?: boolean; mailFrom?: string; setupLinkHours: number }>("/api/admin/infom4th-status");
   const { busy, run } = useAction();
   const rows = parseUsers(text);
   const open = (contests.data ?? []).filter((c) => !["RUNNING", "FINISHED", "ARCHIVED"].includes(c.status));
   const selectedContest = open.find((c) => c.id === contest);
   const im4Enabled = !!im4.data?.enabled;
-  const effectiveSendEmail = im4Enabled && sendEmail;
+  const mailEnabled = !!im4.data?.mailEnabled;
+  const effectiveSendEmail = mailEnabled && sendEmail;
   const results = response?.results ?? null;
+  const sentCount = response?.mailSent ?? response?.mailQueued ?? 0;
   return (
     <section className="card stack">
       <h3 style={{ margin: 0 }}>Import users</h3>
       <p className="small muted" style={{ margin: 0 }}>Paste CSV or upload a .csv file with columns <code>email,handle,displayName,role</code> (header optional; role is PARTICIPANT, MODERATOR or ADMIN).
-        {im4Enabled
-          ? " Existing InfoM4th members are detected automatically (no duplicate password account is created). New Arena-only accounts receive a one-time password-setup link via InfoM4th."
+        {im4Enabled ? " Existing InfoM4th members are detected automatically (no duplicate password account is created)." : ""}
+        {mailEnabled
+          ? ` New Arena-only accounts receive a one-time password-setup link directly from Arena (${im4.data?.mailFrom ?? "SMTP"}).`
           : " Passwords are generated and shown once — download them before leaving this page."}</p>
       <div className="grid grid-2">
         <textarea rows={6} className="mono" value={text} onChange={(e) => setText(e.target.value)} placeholder={"email,handle,displayName\nali@school.ma,ali_b,Ali B.\nsara@school.ma,sara_k,Sara K."} />
@@ -65,9 +67,9 @@ function BulkImport({ onDone }: { onDone: () => void }) {
             <input type="checkbox" checked={flagContest} onChange={(e) => setFlagContest(e.target.checked)} />
             <span>Flag imported accounts as <strong>contest participants</strong></span>
           </label>
-          <label className="row small" style={{ gap: 8, cursor: im4Enabled ? "pointer" : "not-allowed", opacity: im4Enabled ? 1 : 0.6 }}>
-            <input type="checkbox" disabled={!im4Enabled} checked={effectiveSendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
-            <span>Send password-setup link via InfoM4th mail ({im4.data?.setupLinkHours ?? 72}h expiry){!im4Enabled && " — InfoM4th integration not configured"}</span>
+          <label className="row small" style={{ gap: 8, cursor: mailEnabled ? "pointer" : "not-allowed", opacity: mailEnabled ? 1 : 0.6 }}>
+            <input type="checkbox" disabled={!mailEnabled} checked={effectiveSendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+            <span>Send password-setup link via Arena email ({im4.data?.setupLinkHours ?? 72}h expiry){!mailEnabled && " — Arena SMTP not configured"}</span>
           </label>
           <div className="row"><button className="primary" disabled={busy || rows.length === 0 || rows.length > 300} onClick={() => setConfirming(true)}>Import {rows.length} account{rows.length === 1 ? "" : "s"}</button>
             {rows.length > 300 && <span className="small" style={{ color: "var(--danger)" }}>Maximum 300 per import</span>}</div>
@@ -85,15 +87,10 @@ function BulkImport({ onDone }: { onDone: () => void }) {
               <strong>
                 {results.filter((r) => r.status === "CREATED").length} created
                 {results.some((r) => r.status === "LINKED_INFOM4TH") ? `, ${results.filter((r) => r.status === "LINKED_INFOM4TH").length} InfoM4th members linked` : ""}
-                {response?.mailQueued ? `, ${response.mailQueued} emails queued` : ""}
+                {sentCount ? `, ${sentCount} emails sent` : ""}
                 {results.some((r) => r.status === "ERROR") ? `, ${results.filter((r) => r.status === "ERROR").length} failed` : ""}
               </strong>
-              {response?.mailQuota && (
-                <span className="small muted">
-                  InfoM4th mail quota today: {response.mailQuota.usedToday}/{response.mailQuota.dailyLimit} used ({response.mailQuota.remainingToday} remaining, transport: {response.mailQuota.transport})
-                </span>
-              )}
-              {response?.mailError && <span className="small" style={{ color: "var(--danger)" }}>Mail queueing error: {response.mailError}</span>}
+              {response?.mailError && <span className="small" style={{ color: "var(--danger)" }}>Mail delivery error: {response.mailError}</span>}
             </div>
             <button className="primary small" onClick={() => download("accounts.csv", results)}>Download CSV</button>
           </div>
@@ -102,13 +99,13 @@ function BulkImport({ onDone }: { onDone: () => void }) {
               <td>{r.status === "CREATED" ? <Badge tone="ok">Created (Arena)</Badge>
                 : r.status === "LINKED_INFOM4TH" ? <Badge tone="info">InfoM4th member</Badge>
                 : <Badge tone="bad">{r.error ?? r.status}</Badge>}</td>
-              <td>{r.mailStatus === "QUEUED" ? <Badge tone="ok">Queued</Badge>
+              <td>{r.mailStatus === "SENT" || r.mailStatus === "QUEUED" ? <Badge tone="ok">Sent</Badge>
                 : r.mailStatus === "FAILED" ? <Badge tone="bad">Failed</Badge>
                 : <span className="small muted">—</span>}</td>
               {results.some((x) => x.password) && <td className="mono small">{r.password ?? ""}</td>}</tr>)}</tbody></table></div>
         </div>
       )}
-      {confirming && <ReasonDialog title={`Import ${rows.length} accounts`} confirm={effectiveSendEmail ? "Import & queue emails" : "Create accounts"} onClose={() => setConfirming(false)}
+      {confirming && <ReasonDialog title={`Import ${rows.length} accounts`} confirm={effectiveSendEmail ? "Import & send emails" : "Create accounts"} onClose={() => setConfirming(false)}
         onSubmit={(reason) => run(async () => {
           const r = await post<BulkResponse>("/api/admin/users/bulk", {
             reason,
@@ -257,6 +254,93 @@ function DeleteUserDialog({ target, onClose, onDeleted, onDisabled }: { target: 
   );
 }
 
+type PurgePreview = {
+  total: number;
+  willDelete: number;
+  willDisable: number;
+  contestParticipantsOnly: boolean;
+  includeDisabled: boolean;
+  sample: { id: string; handle: string; email: string; display_name: string; status: string; submissions: number; action: "DELETE" | "DISABLE" }[];
+};
+
+function PurgeLocalModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [contestOnly, setContestOnly] = useState(true);
+  const [includeDisabled, setIncludeDisabled] = useState(false);
+  const [reason, setReason] = useState("");
+  const { busy, run } = useAction();
+  const preview = useData<PurgePreview>(
+    `/api/admin/users/purge-local/preview?contestParticipantsOnly=${contestOnly}&includeDisabled=${includeDisabled}`
+  );
+  const data = preview.data;
+  return (
+    <Modal title="Purge local accounts" onClose={onClose}>
+      <div className="stack">
+        <p className="small muted" style={{ margin: 0 }}>
+          Safely cleans up Arena-only local accounts after a competition. <strong>InfoM4th members and staff are never touched.</strong>{" "}
+          Unused accounts are permanently deleted; accounts with submissions or contest history are disabled &amp; locked (passwords and sessions wiped, removed from the Sigma leaderboard) so past standings stay intact.
+        </p>
+        <label className="row small" style={{ gap: 8, cursor: "pointer" }}>
+          <input type="checkbox" checked={contestOnly} onChange={(e) => setContestOnly(e.target.checked)} />
+          <span>Only accounts flagged as <strong>contest participants</strong></span>
+        </label>
+        <label className="row small" style={{ gap: 8, cursor: "pointer" }}>
+          <input type="checkbox" checked={includeDisabled} onChange={(e) => setIncludeDisabled(e.target.checked)} />
+          <span>Include already-disabled accounts (permanently deletes unused ones)</span>
+        </label>
+        <ErrorBox error={preview.error} />
+        {preview.loading ? <Loading /> : data && (
+          <div className="stack">
+            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <Badge tone="neutral">{data.total} matched</Badge>
+              <Badge tone="bad">{data.willDelete} will be deleted (unused)</Badge>
+              <Badge tone="warn">{data.willDisable} will be disabled (has history)</Badge>
+            </div>
+            {data.sample.length > 0 && (
+              <div className="table-wrap" style={{ maxHeight: 220, overflowY: "auto" }}>
+                <table>
+                  <thead><tr><th>User</th><th>Submissions</th><th>Action</th></tr></thead>
+                  <tbody>
+                    {data.sample.map((u) => (
+                      <tr key={u.id}>
+                        <td className="small"><strong>{u.display_name}</strong> <span className="muted mono">@{u.handle}</span><div className="muted">{u.email}</div></td>
+                        <td className="small">{u.submissions}</td>
+                        <td><Badge tone={u.action === "DELETE" ? "bad" : "warn"}>{u.action === "DELETE" ? "Delete" : "Disable"}</Badge></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {data.total > data.sample.length && <span className="small muted">…and {data.total - data.sample.length} more</span>}
+              </div>
+            )}
+          </div>
+        )}
+        <Field label="Reason" hint="Recorded in the audit log">
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Post-competition cleanup" maxLength={2000} />
+        </Field>
+        <div className="row" style={{ justifyContent: "flex-end" }}>
+          <button onClick={onClose} disabled={busy}>Cancel</button>
+          <button
+            className="danger"
+            disabled={busy || !data || data.total === 0 || !reason.trim()}
+            onClick={() => run(async () => {
+              const res = await post<{ deleted: number; disabled: number }>("/api/admin/users/purge-local", {
+                contestParticipantsOnly: contestOnly,
+                includeDisabled,
+                reason: reason.trim(),
+              });
+              onClose();
+              onDone();
+              return `Purged: ${res.deleted} deleted, ${res.disabled} disabled`;
+            }, "Local accounts purged")}
+          >
+            {busy ? "Purging…" : `Purge ${data?.total ?? 0} account${data?.total === 1 ? "" : "s"}`}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 /** Shared confirmation dialogs for role, status, edit and delete actions. */
 function UserDialogs({ role, status, edit, deleteTarget, onClose, onDone, onDeleted }: {
   role: RoleChange | null; status: StatusChange | null; edit: EditTarget | null; deleteTarget: DeleteTarget | null;
@@ -286,6 +370,7 @@ export function Users({ importOpen = false }: { importOpen?: boolean }) {
   const [status, setStatus] = useState("");
   const [contestFlag, setContestFlag] = useState("");
   const [importing, setImporting] = useState(importOpen);
+  const [purging, setPurging] = useState(false);
   const [roleChange, setRoleChange] = useState<RoleChange | null>(null);
   const [statusChange, setStatusChange] = useState<StatusChange | null>(null);
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
@@ -301,9 +386,13 @@ export function Users({ importOpen = false }: { importOpen?: boolean }) {
     <div className="stack">
       <div className="page-head" style={{ marginBottom: 0 }}>
         <div><h1>Users & roles</h1><p>Each user has one role. Changes are audited and apply at the user's next request.</p></div>
-        <button className={importing ? "" : "primary"} onClick={() => setImporting(!importing)}>{importing ? "Close import" : "+ Import users"}</button>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="danger" onClick={() => setPurging(true)}>Purge local accounts</button>
+          <button className={importing ? "" : "primary"} onClick={() => setImporting(!importing)}>{importing ? "Close import" : "+ Import users"}</button>
+        </div>
       </div>
       {importing && <BulkImport onDone={users.reload} />}
+      {purging && <PurgeLocalModal onClose={() => setPurging(false)} onDone={users.reload} />}
       <div className="stat-tiles">
         {ROLE_ORDER.slice(0, 3).map((r) => <Stat key={r} label={ROLES[r].label + "s"} value={counts[r] ?? 0} />)}
         <Stat label="All users" value={counts.PARTICIPANT ?? "…"} />
