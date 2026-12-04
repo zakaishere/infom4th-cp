@@ -1,7 +1,9 @@
 package com.cpplatform.identity;
 
 import com.cpplatform.common.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.http.HttpStatus;
@@ -13,6 +15,7 @@ import java.util.*;
 @Service
 public class UserAdminService {
     private static final int SETUP_LINK_HOURS = 72;
+    private static final ObjectMapper JSON = new ObjectMapper();
     /** Staff roles from lowest to highest; every account also keeps PARTICIPANT. */
     static final List<String> STAFF=List.of("MODERATOR","ADMIN","SUPER_ADMIN");
     private static final String USER_FILTER=" WHERE (?::text IS NULL OR u.email ILIKE '%'||?::text||'%' OR u.handle ILIKE '%'||?::text||'%' OR u.display_name ILIKE '%'||?::text||'%')"+
@@ -102,11 +105,11 @@ public class UserAdminService {
         if(!role.equals("PARTICIPANT"))db.jdbc.update("INSERT INTO user_roles(user_id,role_code,granted_by) VALUES (?,?,?)",id,role,actor.id());
         db.audit(actor.id(),"ROLE_SET","user",id,reason,"{\"previous\":\""+String.join(",",before)+"\",\"new\":\""+role+"\"}");
     }
-    /** Suspending a user also ends their sessions; their submissions and results are kept. */
+    /** Suspending or disabling a user also ends their sessions; their submissions and results are kept. */
     @Transactional
     public void setStatus(Actor actor,UUID id,String status,String reason) {
         requireSuperAdmin(actor);
-        Api.require(Set.of("ACTIVE","SUSPENDED").contains(status),HttpStatus.BAD_REQUEST,"Status must be ACTIVE or SUSPENDED");
+        Api.require(Set.of("ACTIVE","SUSPENDED","DISABLED").contains(status),HttpStatus.BAD_REQUEST,"Status must be ACTIVE, SUSPENDED or DISABLED");
         Api.require(!actor.id().equals(id),HttpStatus.CONFLICT,"You cannot change your own status");
         String before=(String)db.one("SELECT status FROM users WHERE id=? FOR UPDATE",id).get("status");
         if(!status.equals("ACTIVE") && db.exists("SELECT EXISTS(SELECT 1 FROM user_roles WHERE user_id=? AND role_code='SUPER_ADMIN')",id))
@@ -114,7 +117,135 @@ public class UserAdminService {
                     HttpStatus.CONFLICT,"This is the last active super administrator");
         db.jdbc.update("UPDATE users SET status=?,updated_at=now() WHERE id=?",status,id);
         if(!status.equals("ACTIVE"))db.jdbc.update("UPDATE refresh_tokens SET revoked_at=coalesce(revoked_at,now()) WHERE user_id=?",id);
-        db.audit(actor.id(),"USER_"+(status.equals("ACTIVE")?"ACTIVATE":"SUSPEND"),"user",id,reason,"{\"previous\":\""+before+"\",\"new\":\""+status+"\"}");
+        String action=status.equals("ACTIVE")?"USER_ACTIVATE":status.equals("DISABLED")?"USER_DISABLE":"USER_SUSPEND";
+        db.audit(actor.id(),action,"user",id,reason,"{\"previous\":\""+before+"\",\"new\":\""+status+"\"}");
+    }
+    /** Updates a user's profile fields (email, handle, display name, contest participant flag). */
+    @Transactional
+    public Map<String,Object> update(Actor actor,UUID id,Map<String,Object> body) {
+        requireSuperAdmin(actor);
+        String reason=Api.text(body,"reason",2000).trim();
+        var before=db.one("SELECT id,email,handle,display_name,contest_participant FROM users WHERE id=? FOR UPDATE",id);
+        String oldEmail=(String)before.get("email");
+        String oldHandle=(String)before.get("handle");
+        String oldName=(String)before.get("display_name");
+        boolean oldContest=Boolean.TRUE.equals(before.get("contest_participant"));
+
+        String email=body.containsKey("email") ? AuthService.email(body) : oldEmail;
+        String handle=body.containsKey("handle") ? Api.text(body,"handle",32).trim() : oldHandle;
+        Api.require(handle.matches("[A-Za-z0-9_]{3,32}"),HttpStatus.BAD_REQUEST,"Invalid handle (3-32 letters, digits or underscores)");
+        String displayName=body.containsKey("displayName") ? Api.text(body,"displayName",100).trim() : oldName;
+        boolean contestParticipant=body.containsKey("contestParticipant")
+                ? (body.get("contestParticipant") instanceof Boolean b ? b : oldContest)
+                : oldContest;
+        if(body.containsKey("contestParticipant")) {
+            Api.require(body.get("contestParticipant") instanceof Boolean,HttpStatus.BAD_REQUEST,"contestParticipant must be a boolean");
+        }
+
+        Api.require(!db.exists("SELECT EXISTS(SELECT 1 FROM users WHERE id<>? AND (email=? OR lower(handle)=lower(?)))",id,email,handle),
+                HttpStatus.CONFLICT,"Email or handle already exists");
+
+        var changes=new LinkedHashMap<String,Object>();
+        if(!oldEmail.equals(email)) changes.put("email",Map.of("from",oldEmail,"to",email));
+        if(!oldHandle.equals(handle)) changes.put("handle",Map.of("from",oldHandle,"to",handle));
+        if(!oldName.equals(displayName)) changes.put("displayName",Map.of("from",oldName,"to",displayName));
+        if(oldContest!=contestParticipant) changes.put("contestParticipant",Map.of("from",oldContest,"to",contestParticipant));
+
+        if(!changes.isEmpty()) {
+            db.jdbc.update("UPDATE users SET email=?,handle=?,display_name=?,contest_participant=?,updated_at=now() WHERE id=?",
+                    email,handle,displayName,contestParticipant,id);
+            db.audit(actor.id(),"USER_UPDATE","user",id,reason,toJson(changes));
+        }
+        return db.one("SELECT id,email,handle,display_name,status,contest_participant,(idp_subject IS NOT NULL) AS infom4th_member,updated_at FROM users WHERE id=?",id);
+    }
+    /**
+     * Permanently deletes an unused user account (cleaning up sessions, roles, registrations and
+     * personal metadata). Refuses deletion if the account has submissions, owned problems/contests,
+     * team captaincy, duels or other historical records — disable the account instead.
+     */
+    @Transactional
+    public void delete(Actor actor,UUID id,String reason) {
+        requireSuperAdmin(actor);
+        Api.require(!actor.id().equals(id),HttpStatus.CONFLICT,"You cannot delete your own account");
+        var target=db.one("SELECT id,email,handle,display_name FROM users WHERE id=? FOR UPDATE",id);
+        if(db.exists("SELECT EXISTS(SELECT 1 FROM user_roles WHERE user_id=? AND role_code='SUPER_ADMIN')",id)) {
+            Api.require(db.jdbc.queryForObject("SELECT count(*) FROM user_roles r JOIN users u ON u.id=r.user_id WHERE r.role_code='SUPER_ADMIN' AND u.status='ACTIVE' AND u.id<>?",Long.class,id)>0,
+                    HttpStatus.CONFLICT,"This is the last active super administrator");
+        }
+
+        List<String> blockers=new ArrayList<>();
+        long submissions=count("SELECT count(*) FROM submissions WHERE submitted_by=?",id);
+        if(submissions>0) blockers.add(submissions+" submission"+(submissions==1?"":"s"));
+        long ownedProblems=count("SELECT count(*) FROM problems WHERE owner_id=?",id)
+                +count("SELECT count(*) FROM problem_versions WHERE created_by=?",id)
+                +count("SELECT count(*) FROM reference_solutions WHERE created_by=?",id)
+                +count("SELECT count(*) FROM problem_validation_results WHERE requested_by=?",id)
+                +count("SELECT count(*) FROM problem_reviews WHERE reviewer_id=?",id)
+                +count("SELECT count(*) FROM practice_publications WHERE published_by=?",id)
+                +count("SELECT count(*) FROM duel_problems WHERE published_by=?",id);
+        if(ownedProblems>0) blockers.add("authored/reviewed problems");
+        long ownedContests=count("SELECT count(*) FROM competitions WHERE owner_id=?",id)
+                +count("SELECT count(*) FROM competition_versions WHERE created_by=?",id)
+                +count("SELECT count(*) FROM contest_runs WHERE created_by=?",id)
+                +count("SELECT count(*) FROM announcements WHERE author_id=?",id);
+        if(ownedContests>0) blockers.add("owned/managed contests");
+        long captainTeams=count("SELECT count(*) FROM teams WHERE captain_id=?",id);
+        if(captainTeams>0) blockers.add("team captaincy");
+        long duels=count("SELECT count(*) FROM duels WHERE created_by=? OR winner_id=?",id,id)
+                +count("SELECT count(*) FROM duel_players WHERE user_id=?",id)
+                +count("SELECT count(*) FROM duel_round_results WHERE user_id=?",id);
+        if(duels>0) blockers.add("duel history");
+        long results=count("SELECT count(*) FROM contest_results cr JOIN run_entries e ON e.id=cr.entry_id WHERE e.user_id=?",id);
+        if(results>0) blockers.add("contest results");
+        long clarifications=count("SELECT count(*) FROM clarifications WHERE asked_by=?",id);
+        if(clarifications>0) blockers.add("contest questions");
+        long benchmarks=count("SELECT count(*) FROM benchmark_runs WHERE created_by=?",id);
+        if(benchmarks>0) blockers.add("benchmark runs");
+        if(!blockers.isEmpty()) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.CONFLICT,
+                    "Cannot delete @"+target.get("handle")+" because the account has "+String.join(", ",blockers)+". Disable the account instead.");
+        }
+
+        // Clean up disposable/personal records and clear nullable metadata references.
+        db.jdbc.update("DELETE FROM password_reset_tokens WHERE user_id=?",id);
+        db.jdbc.update("DELETE FROM access_tokens WHERE refresh_token_id IN (SELECT id FROM refresh_tokens WHERE user_id=?)",id);
+        db.jdbc.update("DELETE FROM refresh_tokens WHERE user_id=?",id);
+        db.jdbc.update("DELETE FROM rivals WHERE user_id=? OR rival_id=?",id,id);
+        db.jdbc.update("DELETE FROM archive_picker_picks WHERE admin_user_id=?",id);
+        db.jdbc.update("DELETE FROM competition_invitations WHERE user_id=?",id);
+        db.jdbc.update("DELETE FROM registrations WHERE user_id=?",id);
+        db.jdbc.update("DELETE FROM team_members WHERE user_id=?",id);
+        db.jdbc.update("DELETE FROM problem_collaborators WHERE user_id=?",id);
+        db.jdbc.update("DELETE FROM competition_staff WHERE user_id=?",id);
+        db.jdbc.update("DELETE FROM run_entry_members WHERE user_id=?",id);
+        db.jdbc.update("DELETE FROM run_entries WHERE user_id=?",id);
+        db.jdbc.update("UPDATE user_roles SET granted_by=NULL WHERE granted_by=?",id);
+        db.jdbc.update("DELETE FROM user_roles WHERE user_id=?",id);
+        db.jdbc.update("UPDATE registrations SET decided_by=NULL WHERE decided_by=?",id);
+        db.jdbc.update("UPDATE clarifications SET answered_by=NULL WHERE answered_by=?",id);
+        db.jdbc.update("UPDATE judging_settings SET updated_by=NULL WHERE updated_by=?",id);
+        db.jdbc.update("UPDATE section_visibility SET updated_by=NULL WHERE updated_by=?",id);
+        db.jdbc.update("UPDATE problem_collections SET created_by=NULL WHERE created_by=?",id);
+        db.jdbc.update("UPDATE archive_catalog_problems SET imported_by=NULL WHERE imported_by=?",id);
+
+        try {
+            db.jdbc.update("DELETE FROM users WHERE id=?",id);
+        } catch(DataIntegrityViolationException e) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.CONFLICT,
+                    "Cannot delete @"+target.get("handle")+" because other records still reference this account. Disable the account instead.");
+        }
+        db.audit(actor.id(),"USER_DELETE","user",id,reason,toJson(Map.of(
+                "handle",target.get("handle"),
+                "email",target.get("email"),
+                "displayName",target.get("display_name"))));
+    }
+    private long count(String sql,Object... args) {
+        Long n=db.jdbc.queryForObject(sql,Long.class,args);
+        return n==null?0L:n;
+    }
+    private static String toJson(Object value) {
+        try { return JSON.writeValueAsString(value); }
+        catch(Exception e) { return "{}"; }
     }
     /**
      * Bulk account creation, for example from a CSV of contestants.

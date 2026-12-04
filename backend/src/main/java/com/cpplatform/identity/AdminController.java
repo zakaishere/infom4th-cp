@@ -34,6 +34,17 @@ public class AdminController {
     Object setStatus(Authentication auth,@PathVariable UUID id,@RequestBody Map<String,Object> body) {
         users.setStatus(Actor.of(auth),id,Api.text(body,"status",16),Api.text(body,"reason",2000));return Map.of("ok",true);
     }
+    @PatchMapping("/api/admin/users/{id}")
+    Object update(Authentication auth,@PathVariable UUID id,@RequestBody Map<String,Object> body) {
+        return users.update(Actor.of(auth),id,body);
+    }
+    @DeleteMapping("/api/admin/users/{id}")
+    Object delete(Authentication auth,@PathVariable UUID id,@RequestParam(required=false) String reason,@RequestBody(required=false) Map<String,Object> body) {
+        String r=body!=null && body.containsKey("reason") ? Api.text(body,"reason",2000) : reason;
+        Api.require(r!=null && !r.isBlank() && r.length()<=2000,HttpStatus.BAD_REQUEST,"reason is required");
+        users.delete(Actor.of(auth),id,r.trim());
+        return Map.of("ok",true);
+    }
     @PostMapping("/api/admin/users/bulk")
     Object bulk(Authentication auth,@RequestBody Map<String,Object> body) {
         String reason=Api.text(body,"reason",2000);

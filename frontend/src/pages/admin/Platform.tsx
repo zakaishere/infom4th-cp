@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { post, put } from "../../api";
-import { useAction, useData } from "../../app";
-import { Badge, Empty, ErrorBox, Field, LANGUAGE_NAMES, Loading, ReasonDialog, Stat, UserLink, ago, when } from "../../ui";
+import { del, patch, post, put } from "../../api";
+import { navigate, useAction, useData, useToast } from "../../app";
+import { Badge, Empty, ErrorBox, Field, LANGUAGE_NAMES, Loading, Modal, ReasonDialog, Stat, UserLink, ago, when } from "../../ui";
 
 type ImportRow = { email: string; handle: string; displayName?: string; role?: string };
 type ImportResult = ImportRow & { status: string; error?: string; password?: string; mailStatus?: string; mailError?: string; infom4thMember?: boolean; contestParticipant?: boolean };
@@ -138,22 +138,142 @@ const mainRole = (roles: string[]) => ROLE_ORDER.find((r) => roles.includes(r)) 
 type UserRow = { id: string; email: string; handle: string; display_name: string; status: string; contest_participant?: boolean; infom4th_member?: boolean; roles: string[]; created_at: string; last_seen_at: string | null; submissions: number };
 type RoleChange = { id: string; handle: string; from: string; to: string };
 type StatusChange = { id: string; handle: string; status: string };
+type EditTarget = { id: string; email: string; handle: string; display_name: string; contest_participant?: boolean; infom4th_member?: boolean };
+type DeleteTarget = { id: string; handle: string; email: string; status: string };
 
 function RoleBadge({ role }: { role: string }) {
   return <Badge tone={ROLES[role]?.tone ?? "neutral"}>{ROLES[role]?.label ?? role}</Badge>;
 }
 
-/** Shared confirmation dialogs for role and status changes. */
-function UserDialogs({ role, status, onClose, onDone }: { role: RoleChange | null; status: StatusChange | null; onClose: () => void; onDone: () => void }) {
+function EditUserDialog({ target, onClose, onDone }: { target: EditTarget; onClose: () => void; onDone: () => void }) {
+  const [displayName, setDisplayName] = useState(target.display_name);
+  const [handle, setHandle] = useState(target.handle);
+  const [email, setEmail] = useState(target.email);
+  const [contestParticipant, setContestParticipant] = useState(Boolean(target.contest_participant));
+  const [reason, setReason] = useState("");
+  const { busy, run } = useAction();
+  const changed = displayName.trim() !== target.display_name || handle.trim() !== target.handle || email.trim().toLowerCase() !== target.email.toLowerCase() || contestParticipant !== Boolean(target.contest_participant);
+  return (
+    <Modal title={"Edit @" + target.handle} onClose={onClose}>
+      <div className="stack">
+        <Field label="Display name"><input value={displayName} onChange={(e) => setDisplayName(e.target.value)} maxLength={100} /></Field>
+        <Field label="Handle" hint="3–32 letters, digits or underscores"><input value={handle} onChange={(e) => setHandle(e.target.value)} maxLength={32} /></Field>
+        <Field label="Email" hint={target.infom4th_member ? "InfoM4th SSO syncs email and display name on next sign-in." : undefined}>
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} />
+        </Field>
+        <label className="row" style={{ cursor: "pointer" }}>
+          <input type="checkbox" checked={contestParticipant} onChange={(e) => setContestParticipant(e.target.checked)} />
+          <span><strong>Contest participant</strong> <span className="small muted">— flag this account as a competition participant</span></span>
+        </label>
+        <Field label="Reason" hint="Recorded in the audit log">
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why are you changing this user?" maxLength={2000} />
+        </Field>
+        <div className="row" style={{ justifyContent: "flex-end" }}>
+          <button onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="primary" disabled={busy || !changed || !displayName.trim() || !handle.trim() || !email.trim() || !reason.trim()}
+            onClick={() => run(async () => {
+              await patch("/api/admin/users/" + target.id, {
+                displayName: displayName.trim(),
+                handle: handle.trim(),
+                email: email.trim(),
+                contestParticipant,
+                reason: reason.trim(),
+              });
+              onClose(); onDone();
+            }, "User updated")}>
+            {busy ? "Saving…" : "Save changes"}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function DeleteUserDialog({ target, onClose, onDeleted, onDisabled }: { target: DeleteTarget; onClose: () => void; onDeleted: () => void; onDisabled: () => void }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [blockedError, setBlockedError] = useState<string | null>(null);
+  const toast = useToast();
+
+  async function confirmDelete() {
+    if (busy || !reason.trim()) return;
+    setBusy(true);
+    setBlockedError(null);
+    try {
+      await del("/api/admin/users/" + target.id, { reason: reason.trim() });
+      toast("success", "User deleted");
+      onClose();
+      onDeleted();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Could not delete user";
+      setBlockedError(msg);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disableInstead() {
+    if (busy || !reason.trim()) return;
+    setBusy(true);
+    try {
+      await put("/api/admin/users/" + target.id + "/status", { status: "DISABLED", reason: reason.trim() });
+      toast("success", "Account disabled");
+      onClose();
+      onDisabled();
+    } catch (e) {
+      toast("error", e instanceof Error ? e.message : "Could not disable user");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={"Delete @" + target.handle} onClose={onClose}>
+      <div className="stack">
+        <p className="small" style={{ margin: 0 }}>
+          Permanently remove <strong>@{target.handle}</strong> ({target.email}). This only succeeds for unused accounts with no submissions, owned problems/contests, team captaincy, duels, or contest results. Sessions, roles, and unused registrations will be removed.
+        </p>
+        {blockedError && (
+          <div className="notice warn small">
+            {blockedError}
+          </div>
+        )}
+        <Field label="Reason" hint="Recorded in the audit log">
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why are you deleting this user?" maxLength={2000} />
+        </Field>
+        <div className="row" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
+          <button onClick={onClose} disabled={busy}>Cancel</button>
+          {blockedError && target.status !== "DISABLED" && (
+            <button className="danger" disabled={busy || !reason.trim()} onClick={disableInstead}>
+              {busy ? "Disabling…" : "Disable account instead"}
+            </button>
+          )}
+          <button className="danger" disabled={busy || !reason.trim()} onClick={confirmDelete}>
+            {busy ? "Deleting…" : "Delete permanently"}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Shared confirmation dialogs for role, status, edit and delete actions. */
+function UserDialogs({ role, status, edit, deleteTarget, onClose, onDone, onDeleted }: {
+  role: RoleChange | null; status: StatusChange | null; edit: EditTarget | null; deleteTarget: DeleteTarget | null;
+  onClose: () => void; onDone: () => void; onDeleted?: () => void;
+}) {
   const { run } = useAction();
+  const statusVerb = status?.status === "ACTIVE" ? "Reactivate" : status?.status === "DISABLED" ? "Disable" : "Suspend";
   return (
     <>
       {role && <ReasonDialog title={`Make @${role.handle} ${ROLES[role.to].label.toLowerCase()}`} confirm="Change role" danger={role.to === "SUPER_ADMIN" || role.from === "SUPER_ADMIN"}
         description={<>From <RoleBadge role={role.from} /> to <RoleBadge role={role.to} />. {ROLES[role.to].help}. It applies at the user's next request.</>} onClose={onClose}
         onSubmit={(reason) => run(async () => { await put("/api/admin/users/" + role.id + "/role", { role: role.to, reason }); onClose(); onDone(); }, "Role changed")} />}
-      {status && <ReasonDialog title={(status.status === "ACTIVE" ? "Reactivate" : "Suspend") + " @" + status.handle} confirm={status.status === "ACTIVE" ? "Reactivate" : "Suspend"} danger={status.status !== "ACTIVE"}
+      {status && <ReasonDialog title={statusVerb + " @" + status.handle} confirm={statusVerb} danger={status.status !== "ACTIVE"}
         description={status.status === "ACTIVE" ? "The user can sign in again." : "The user is signed out everywhere and cannot sign in. Their submissions and results are kept."} onClose={onClose}
         onSubmit={(reason) => run(async () => { await put("/api/admin/users/" + status.id + "/status", { status: status.status, reason }); onClose(); onDone(); }, "Status changed")} />}
+      {edit && <EditUserDialog target={edit} onClose={onClose} onDone={onDone} />}
+      {deleteTarget && <DeleteUserDialog target={deleteTarget} onClose={onClose} onDeleted={onDeleted ?? onDone} onDisabled={onDone} />}
     </>
   );
 }
@@ -168,6 +288,8 @@ export function Users({ importOpen = false }: { importOpen?: boolean }) {
   const [importing, setImporting] = useState(importOpen);
   const [roleChange, setRoleChange] = useState<RoleChange | null>(null);
   const [statusChange, setStatusChange] = useState<StatusChange | null>(null);
+  const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   useEffect(() => { const t = setTimeout(() => { setQ(search.trim()); setOffset(0); }, 300); return () => clearTimeout(t); }, [search]);
   const params = new URLSearchParams({ offset: String(offset) });
   if (q) params.set("q", q); if (role) params.set("role", role); if (status) params.set("status", status);
@@ -218,7 +340,13 @@ export function Users({ importOpen = false }: { importOpen?: boolean }) {
                 <td className="small">{u.last_seen_at ? ago(u.last_seen_at) : "never"}</td>
                 <td><select value={current} aria-label={"Role of @" + u.handle} onChange={(e) => setRoleChange({ id: u.id, handle: u.handle, from: current, to: e.target.value })} style={{ minWidth: 150 }}>
                   {ROLE_ORDER.map((r) => <option key={r} value={r}>{ROLES[r].label}</option>)}</select></td>
-                <td className="right"><a className="btn small" href={"#/admin/users/" + u.id}>Details & log</a></td>
+                <td className="right">
+                  <div className="row" style={{ justifyContent: "flex-end", gap: "0.35rem" }}>
+                    <button className="small" onClick={() => setEditTarget(u)}>Edit</button>
+                    <button className="small danger" onClick={() => setDeleteTarget({ id: u.id, handle: u.handle, email: u.email, status: u.status })}>Delete</button>
+                    <a className="btn small" href={"#/admin/users/" + u.id}>Details & log</a>
+                  </div>
+                </td>
               </tr>
             );
           })}</tbody>
@@ -227,7 +355,8 @@ export function Users({ importOpen = false }: { importOpen?: boolean }) {
       <div className="row"><button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>Previous</button>
         <span className="small muted">{total ? `${offset + 1}–${Math.min(offset + 100, total)} of ${total}` : ""}</span>
         <button disabled={offset + 100 >= total} onClick={() => setOffset(offset + 100)}>Next</button></div>
-      <UserDialogs role={roleChange} status={statusChange} onClose={() => { setRoleChange(null); setStatusChange(null); }} onDone={users.reload} />
+      <UserDialogs role={roleChange} status={statusChange} edit={editTarget} deleteTarget={deleteTarget}
+        onClose={() => { setRoleChange(null); setStatusChange(null); setEditTarget(null); setDeleteTarget(null); }} onDone={users.reload} />
     </div>
   );
 }
@@ -255,6 +384,8 @@ export function UserDetail({ id }: { id: string }) {
   const user = useData<any>("/api/admin/users/" + id);
   const [roleChange, setRoleChange] = useState<RoleChange | null>(null);
   const [statusChange, setStatusChange] = useState<StatusChange | null>(null);
+  const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [filter, setFilter] = useState<"all" | "by" | "about">("all");
   if (user.error && !user.data) return <ErrorBox error={user.error} />;
   if (!user.data) return <Loading />;
@@ -267,7 +398,13 @@ export function UserDetail({ id }: { id: string }) {
       <a href="#/admin/users" className="small">← All users</a>
       <div className="page-head" style={{ marginBottom: 0 }}>
         <div><h1>{u.display_name}</h1><p><UserLink handle={u.handle} className="quiet" /> · {u.email} · joined {when(u.created_at)}</p></div>
-        <div className="row"><RoleBadge role={current} /><Badge tone={u.status === "ACTIVE" ? "ok" : "bad"}>{u.status}</Badge></div>
+        <div className="row">
+          {u.contest_participant && <Badge tone="warn">Contest</Badge>}
+          {u.infom4th_member && <Badge tone="info">InfoM4th</Badge>}
+          <RoleBadge role={current} />
+          <Badge tone={u.status === "ACTIVE" ? "ok" : "bad"}>{u.status}</Badge>
+          <button className="small" onClick={() => setEditTarget(u)}>Edit</button>
+        </div>
       </div>
       <div className="grid grid-2">
         <section className="card stack">
@@ -281,9 +418,17 @@ export function UserDetail({ id }: { id: string }) {
             ))}
           </div>
           <span className="small muted">{u.roles.filter((r: any) => r.role !== "PARTICIPANT").map((r: any) => `${ROLES[r.role]?.label ?? r.role} since ${when(r.granted_at)}${r.granted_by ? " by @" + r.granted_by : ""}`).join(" · ") || "No staff role."}</span>
-          <div className="row">{u.status === "ACTIVE"
-            ? <button className="small danger" onClick={() => setStatusChange({ id: u.id, handle: u.handle, status: "SUSPENDED" })}>Suspend account</button>
-            : <button className="small primary" onClick={() => setStatusChange({ id: u.id, handle: u.handle, status: "ACTIVE" })}>Reactivate account</button>}</div>
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            {u.status === "ACTIVE" ? (
+              <>
+                <button className="small danger" onClick={() => setStatusChange({ id: u.id, handle: u.handle, status: "SUSPENDED" })}>Suspend account</button>
+                <button className="small danger" onClick={() => setStatusChange({ id: u.id, handle: u.handle, status: "DISABLED" })}>Disable account</button>
+              </>
+            ) : (
+              <button className="small primary" onClick={() => setStatusChange({ id: u.id, handle: u.handle, status: "ACTIVE" })}>Reactivate account</button>
+            )}
+            <button className="small danger" onClick={() => setDeleteTarget({ id: u.id, handle: u.handle, email: u.email, status: u.status })}>Delete account</button>
+          </div>
         </section>
         <section className="card stack">
           <h3 style={{ margin: 0 }}>Activity</h3>
@@ -306,7 +451,9 @@ export function UserDetail({ id }: { id: string }) {
         </div>
       </div>
       {audit.length ? <AuditTable rows={audit} /> : <Empty>No audit entries.</Empty>}
-      <UserDialogs role={roleChange} status={statusChange} onClose={() => { setRoleChange(null); setStatusChange(null); }} onDone={user.reload} />
+      <UserDialogs role={roleChange} status={statusChange} edit={editTarget} deleteTarget={deleteTarget}
+        onClose={() => { setRoleChange(null); setStatusChange(null); setEditTarget(null); setDeleteTarget(null); }}
+        onDone={user.reload} onDeleted={() => navigate("/admin/users")} />
     </div>
   );
 }

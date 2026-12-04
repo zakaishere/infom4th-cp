@@ -307,7 +307,7 @@ export const get = <T = any>(path: string, signal?: AbortSignal) => api<T>("GET"
 export const post = <T = any>(path: string, body: unknown = {}, idempotencyKey?: string) => api<T>("POST", path, { body, idempotencyKey });
 export const put = <T = any>(path: string, body: unknown) => api<T>("PUT", path, { body });
 export const patch = <T = any>(path: string, body: unknown) => api<T>("PATCH", path, { body });
-export const del = <T = any>(path: string) => api<T>("DELETE", path);
+export const del = <T = any>(path: string, body?: unknown) => api<T>("DELETE", path, body === undefined ? {} : { body });
 
 export async function upload<T = any>(path: string, file: File): Promise<T> {
   const send = async (token: string | null) => {

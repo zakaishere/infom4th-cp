@@ -347,6 +347,36 @@ class BackendWorkflowTest {
         mvc.perform(get("/api/admin/audit").param("latest","true").param("actor",adminHandle).header("Authorization",bearer))
                 .andExpect(jsonPath("$.length()").value(4)).andExpect(jsonPath("$[2].target_handle").value(handle));
     }
+    @Test void adminCanEditAndDeleteUnusedUsersAndDisableUsedOnes() throws Exception {
+        User admin=user(true),unused=user(false),used=user(false);String bearer="Bearer "+admin.token;
+        String newHandle="edited_"+UUID.randomUUID().toString().substring(0,8);
+        String newEmail=newHandle+"@example.test";
+        // Edit display name, handle, email and contestParticipant flag.
+        mvc.perform(patch("/api/admin/users/"+unused.actor.id()).header("Authorization",bearer).contentType("application/json")
+                .content("{\"displayName\":\"Edited Name\",\"handle\":\""+newHandle+"\",\"email\":\""+newEmail+"\",\"contestParticipant\":true,\"reason\":\"Fix typo\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.display_name").value("Edited Name"))
+                .andExpect(jsonPath("$.handle").value(newHandle))
+                .andExpect(jsonPath("$.email").value(newEmail))
+                .andExpect(jsonPath("$.contest_participant").value(true));
+        // Cannot delete yourself.
+        mvc.perform(delete("/api/admin/users/"+admin.actor.id()).header("Authorization",bearer).contentType("application/json")
+                .content("{\"reason\":\"self\"}")).andExpect(status().isConflict());
+        // Unused self-registered user can be hard-deleted (audit_logs.actor_id set to NULL).
+        mvc.perform(delete("/api/admin/users/"+unused.actor.id()).header("Authorization",bearer).contentType("application/json")
+                .content("{\"reason\":\"Duplicate account\"}")).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/users/"+unused.actor.id()).header("Authorization",bearer)).andExpect(status().isNotFound());
+        // Used user (owns a contest) cannot be hard-deleted, but can be disabled.
+        mvc.perform(put("/api/admin/users/"+used.actor.id()+"/role").header("Authorization",bearer).contentType("application/json")
+                .content("{\"role\":\"ADMIN\",\"reason\":\"Organizer\"}")).andExpect(status().isOk());
+        contests.create(new Actor(used.actor.id(),Set.of("ADMIN","PARTICIPANT")),Map.of("slug","used-contest-"+UUID.randomUUID(),"title","Owned","languages",List.of("CPP")));
+        mvc.perform(delete("/api/admin/users/"+used.actor.id()).header("Authorization",bearer).contentType("application/json")
+                .content("{\"reason\":\"Cleanup\"}")).andExpect(status().isConflict());
+        mvc.perform(put("/api/admin/users/"+used.actor.id()+"/status").header("Authorization",bearer).contentType("application/json")
+                .content("{\"status\":\"DISABLED\",\"reason\":\"Deactivated\"}")).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/users/"+used.actor.id()).header("Authorization",bearer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DISABLED"));
+    }
     @Test void privateContestRequiresAnInvitation() {
         Problem p=validation();pass(p);worker("official",2);User entrant=user(false);
         UUID contest=contests.create(p.owner.actor,Map.of("slug","private-"+UUID.randomUUID(),"title","Private contest","languages",List.of("CPP")));
