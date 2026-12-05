@@ -308,7 +308,7 @@ table.problem-table { border-collapse: separate; border-spacing: 0 6px; }
 }
 .contest-spotlight {
   display: grid;
-  grid-template-columns: minmax(280px, 1.15fr) minmax(300px, 1fr);
+  grid-template-columns: 1fr;
   padding: 0;
   overflow: hidden;
   border-color: color-mix(in srgb, var(--contest-accent, var(--primary)) 40%, var(--line));
@@ -320,9 +320,12 @@ table.problem-table { border-collapse: separate; border-spacing: 0 6px; }
 }
 .spotlight-media {
   position: relative;
-  min-height: 250px;
+  width: 100%;
+  aspect-ratio: 4 / 1;
+  min-height: 160px;
   background: var(--contest-gradient, linear-gradient(125deg, #072b3b 0%, #0b5a6d 55%, #00a8c8 130%));
   overflow: hidden;
+  border-bottom: 1px solid var(--line);
 }
 .spotlight-media img {
   width: 100%;
@@ -332,7 +335,7 @@ table.problem-table { border-collapse: separate; border-spacing: 0 6px; }
 }
 .spotlight-fallback {
   height: 100%;
-  padding: 1.75rem;
+  padding: 1.5rem 1.75rem;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -346,11 +349,11 @@ table.problem-table { border-collapse: separate; border-spacing: 0 6px; }
   z-index: 2;
 }
 .spotlight-body {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 1.45rem 1.6rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(260px, 1fr);
+  align-items: center;
+  gap: 0.9rem 1.5rem;
+  padding: 1.25rem 1.5rem;
 }
 .spotlight-title {
   margin: 0;
@@ -398,7 +401,7 @@ table.problem-table { border-collapse: separate; border-spacing: 0 6px; }
   padding: 0.9rem 1.1rem;
 }
 @media (max-width: 860px) {
-  .contest-spotlight { grid-template-columns: 1fr; }
-  .spotlight-media { min-height: 190px; }
+  .spotlight-body { grid-template-columns: 1fr; }
+  .spotlight-media { aspect-ratio: 16 / 5; min-height: 140px; }
   .readiness-strip { grid-template-columns: 1fr; }
 }
