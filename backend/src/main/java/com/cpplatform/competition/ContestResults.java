@@ -1,6 +1,7 @@
 package com.cpplatform.competition;
 
 import com.cpplatform.common.*;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -48,6 +49,11 @@ public class ContestResults {
         return points==null || points.isEmpty()?null:points.get(points.size()-1).rating();
     }
     public synchronized void invalidate(){ratings=null;replays.clear();}
+
+    @EventListener
+    public void onRunChanged(CompetitionService.RunChangedEvent event) {
+        invalidate();
+    }
 
     private void sync() {
         // The minute of overlap covers a verdict committed while the previous rebuild was reading.

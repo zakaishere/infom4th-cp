@@ -114,6 +114,15 @@ public class CompetitionController {
     Object events(Authentication auth,@PathVariable UUID run,@RequestParam(defaultValue="0") long after){return views.events(Actor.of(auth),run,after);}
     @PostMapping("/api/manage/runs/{run}/control")
     Object control(Authentication auth,@PathVariable UUID run,@RequestBody Map<String,Object> body){contests.control(Actor.of(auth),run,body);return Map.of("ok",true);}
+    @GetMapping("/api/manage/runs/{run}/entries")
+    Object runEntries(Authentication auth,@PathVariable UUID run){return contests.listRunEntries(Actor.of(auth),run);}
+    @PostMapping("/api/manage/runs/{run}/entries/{entry}/disqualify")
+    Object disqualifyEntry(Authentication auth,@PathVariable UUID run,@PathVariable UUID entry,@RequestBody Map<String,Object> body) {
+        boolean disqualified=!Boolean.FALSE.equals(body.get("disqualified"));
+        String reason=Api.text(body,"reason",2000);
+        contests.setEntryDisqualified(Actor.of(auth),run,entry,disqualified,reason);
+        return Map.of("ok",true);
+    }
     /** Practice catalog with community statistics and the caller's own status per problem. */
     @GetMapping("/api/practice")
     Object practiceCatalog(Authentication auth){return Map.of("problems",practice.catalog(Actor.of(auth)),"tags",practice.allTags());}

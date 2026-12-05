@@ -590,6 +590,39 @@ public class CompetitionService {
         db.audit(actor.id(),"RUN_"+action.toUpperCase(Locale.ROOT),"run",run,reason);
         events.publishEvent(new RunChangedEvent(run));
     }
+    /** Lists all scoreboard entries for a run (including disqualified ones) for organizer management. */
+    public List<Map<String,Object>> listRunEntries(Actor actor,UUID run) {
+        var r=db.one("SELECT competition_id FROM contest_runs WHERE id=?",run);
+        access.competition(actor,(UUID)r.get("competition_id"),false);
+        return db.jdbc.queryForList(
+                "SELECT e.id,e.display_name,e.disqualified_at,e.disqualification_reason,"
+                +"dbu.handle AS disqualified_by_handle,"
+                +"(SELECT string_agg(u.handle,', ' ORDER BY u.handle) FROM run_entry_members m JOIN users u ON u.id=m.user_id WHERE m.entry_id=e.id) AS members,"
+                +"(SELECT count(*) FROM submissions s WHERE s.entry_id=e.id AND s.run_id=e.run_id) AS submissions "
+                +"FROM run_entries e LEFT JOIN users dbu ON dbu.id=e.disqualified_by "
+                +"WHERE e.run_id=? ORDER BY (e.disqualified_at IS NOT NULL), lower(e.display_name), e.id",run);
+    }
+    /** Disqualifies an entry from the scoreboard & final results, or reinstates a disqualified entry. */
+    @Transactional
+    public void setEntryDisqualified(Actor actor,UUID run,UUID entry,boolean disqualified,String reason) {
+        var r=db.one("SELECT competition_id FROM contest_runs WHERE id=?",run);
+        access.competition(actor,(UUID)r.get("competition_id"),false);
+        int updated;
+        if(disqualified) {
+            updated=db.jdbc.update("UPDATE run_entries SET disqualified_at=now(),disqualified_by=?,disqualification_reason=? WHERE id=? AND run_id=?",
+                    actor.id(),reason,entry,run);
+        } else {
+            updated=db.jdbc.update("UPDATE run_entries SET disqualified_at=NULL,disqualified_by=NULL,disqualification_reason=NULL WHERE id=? AND run_id=?",
+                    entry,run);
+        }
+        Api.require(updated==1,HttpStatus.NOT_FOUND,"Entry not found in this run");
+        // Force ContestResults to recompute if final standings were already materialized.
+        db.jdbc.update("DELETE FROM contest_results WHERE run_id=?",run);
+        db.jdbc.update("DELETE FROM contest_result_runs WHERE run_id=?",run);
+        db.jdbc.update("INSERT INTO run_events(run_id,kind) VALUES (?,'RUN_UPDATED')",run);
+        db.audit(actor.id(),disqualified?"ENTRY_DISQUALIFY":"ENTRY_REINSTATE","run_entry",entry,reason);
+        events.publishEvent(new RunChangedEvent(run));
+    }
     @Transactional
     public void tick() {
         db.jdbc.update("UPDATE contest_runs SET status='RUNNING' WHERE status='PENDING' AND NOT manual_start AND starts_at<=now() AND ends_at>now()");

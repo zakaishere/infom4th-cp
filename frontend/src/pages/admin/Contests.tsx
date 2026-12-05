@@ -793,15 +793,17 @@ export function ContestDetail({ id }: { id: string }) {
 
 type JurySubmission = { id: string; entry_name: string; handle: string; problem_slot: number; language_code: string; submitted_at: string; status: string; verdict: string | null; execution_time_ms: number | null; passed_tests: number | null; total_tests: number | null; generation: number };
 type Clarification = { id: string; question: string; answer: string | null; is_public: boolean; created_at: string };
+type RunEntryRow = { id: string; display_name: string; members: string | null; submissions: number; disqualified_at: string | null; disqualification_reason: string | null; disqualified_by_handle: string | null };
 
 function RunMonitor({ run: r, problems, onChanged, holdsResults }: { run: Run; problems: { slot: number; label: string }[]; onChanged: () => void; holdsResults: boolean }) {
   const route = useRoute();
-  const [tab, setTab] = useState<"submissions" | "standings" | "clarifications" | "announce" | "fullscreen">(route.query.get("tab") === "fullscreen" ? "fullscreen" : "submissions");
+  const [tab, setTab] = useState<"submissions" | "standings" | "entries" | "clarifications" | "announce" | "fullscreen">(route.query.get("tab") === "fullscreen" ? "fullscreen" : "submissions");
   useEffect(() => { if (route.query.get("tab") === "fullscreen") setTab("fullscreen"); }, [route.query.get("tab")]); // eslint-disable-line react-hooks/exhaustive-deps
   const fullscreenLog = useData<FullscreenData>("/api/manage/runs/" + r.id + "/fullscreen", 5000);
   const awayNow = (fullscreenLog.data?.people ?? []).filter((p) => p.away_now).length;
   const fullscreenCount = fullscreenLog.data?.total ?? 0;
   const subs = useData<JurySubmission[]>("/api/manage/runs/" + r.id + "/submissions", 3000);
+  const entries = useData<RunEntryRow[]>("/api/manage/runs/" + r.id + "/entries", 5000);
   const clar = useData<Clarification[]>("/api/runs/" + r.id + "/clarifications", 5000);
   const now = useServerClock();
   const phase = runPhase(now, r.starts_at, r.ends_at, r.status, r.submissions_paused ? r.paused_at : null);
@@ -809,12 +811,16 @@ function RunMonitor({ run: r, problems, onChanged, holdsResults }: { run: Run; p
   const [control, setControl] = useState<string | null>(null);
   const [extendMinutes, setExtendMinutes] = useState(10);
   const [rejudge, setRejudge] = useState<string | null>(null);
+  const [disqualifyTarget, setDisqualifyTarget] = useState<{ entry: RunEntryRow; disqualify: boolean } | null>(null);
+  const [entryFilter, setEntryFilter] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [answers, setAnswers] = useState<Record<string, { text: string; public: boolean }>>({});
   const [announce, setAnnounce] = useState({ title: "", body: "" });
   const { busy, run } = useAction();
   const open_ = (clar.data ?? []).filter((c) => !c.answer).length;
+  const dqCount = (entries.data ?? []).filter((e) => e.disqualified_at).length;
+  const filteredEntries = (entries.data ?? []).filter((e) => !entryFilter || (e.display_name + " " + (e.members ?? "")).toLowerCase().includes(entryFilter.toLowerCase()));
   const rows = (subs.data ?? []).filter((s) => !filter || (s.entry_name + " " + s.handle + " " + labels[s.problem_slot]).toLowerCase().includes(filter.toLowerCase()));
   const counts = (subs.data ?? []).reduce((acc, s) => { const k = s.verdict ?? (s.status === "RUNNING" ? "RUNNING" : "WAITING"); acc[k] = (acc[k] ?? 0) + 1; return acc; }, {} as Record<string, number>);
   return (
@@ -851,6 +857,7 @@ function RunMonitor({ run: r, problems, onChanged, holdsResults }: { run: Run; p
         <div className="tabs">
           <button className={tab === "submissions" ? "active" : ""} onClick={() => setTab("submissions")}>Submissions</button>
           <button className={tab === "standings" ? "active" : ""} onClick={() => setTab("standings")}>Jury standings</button>
+          <button className={tab === "entries" ? "active" : ""} onClick={() => setTab("entries")}>Scoreboard entries{dqCount ? ` (${dqCount} removed)` : ""}</button>
           <button className={tab === "clarifications" ? "active" : ""} onClick={() => setTab("clarifications")}>Clarifications{open_ ? ` (${open_} open)` : ""}</button>
           <button className={tab === "announce" ? "active" : ""} onClick={() => setTab("announce")}>Announce</button>
           <button className={(tab === "fullscreen" ? "active " : "") + (awayNow ? "fullscreen-tab-alert" : "")} onClick={() => setTab("fullscreen")}>Monitoring{fullscreenCount ? ` (${fullscreenCount})` : ""}{awayNow ? ` · ${awayNow} away` : ""}</button>
@@ -882,6 +889,43 @@ function RunMonitor({ run: r, problems, onChanged, holdsResults }: { run: Run; p
           </>
         )}
         {tab === "standings" && <Standings runId={r.id} labels={labels} jury links />}
+        {tab === "entries" && (
+          <div className="stack">
+            <div className="row-between">
+              <input placeholder="Filter by name or handle" value={entryFilter} onChange={(e) => setEntryFilter(e.target.value)} style={{ maxWidth: 320 }} />
+              <span className="small muted">Removed entries are excluded from the scoreboard, podium, First Bloods, Sigma, and ratings.</span>
+            </div>
+            {entries.loading ? <Loading /> : filteredEntries.length === 0 ? <Empty>No entries found.</Empty> : (
+              <div className="table-wrap"><table>
+                <thead><tr><th>Entrant</th><th className="right">Submissions</th><th>Status</th><th /></tr></thead>
+                <tbody>{filteredEntries.map((e) => (
+                  <tr key={e.id} style={e.disqualified_at ? { opacity: 0.7 } : undefined}>
+                    <td>
+                      <strong>{e.display_name}</strong>
+                      {e.members && <div className="small muted">{e.members.split(", ").map((h, i) => <span key={h}>{i > 0 && ", "}<UserLink handle={h} /></span>)}</div>}
+                    </td>
+                    <td className="right small mono">{e.submissions}</td>
+                    <td className="small">
+                      {e.disqualified_at ? (
+                        <div>
+                          <Badge tone="bad">Removed</Badge>
+                          {e.disqualification_reason && <div className="muted" style={{ marginTop: 2 }}>{e.disqualification_reason}</div>}
+                        </div>
+                      ) : <Badge tone="ok">On scoreboard</Badge>}
+                    </td>
+                    <td className="right">
+                      {e.disqualified_at ? (
+                        <button className="small" disabled={busy} onClick={() => setDisqualifyTarget({ entry: e, disqualify: false })}>Reinstate</button>
+                      ) : (
+                        <button className="small danger" disabled={busy} onClick={() => setDisqualifyTarget({ entry: e, disqualify: true })}>Remove from scoreboard</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}</tbody>
+              </table></div>
+            )}
+          </div>
+        )}
         {tab === "clarifications" && (
           <div className="stack">
             {(clar.data ?? []).length === 0 ? <Empty>No questions.</Empty> : (clar.data ?? []).map((c) => (
@@ -915,6 +959,26 @@ function RunMonitor({ run: r, problems, onChanged, holdsResults }: { run: Run; p
             <Field label="Message (Markdown)"><textarea required rows={4} value={announce.body} onChange={(e) => setAnnounce({ ...announce, body: e.target.value })} /></Field>
             <div><button className="primary" disabled={busy}>Publish announcement</button></div>
           </form>
+        )}
+        {disqualifyTarget && (
+          <ReasonDialog
+            title={disqualifyTarget.disqualify ? `Remove ${disqualifyTarget.entry.display_name} from scoreboard` : `Reinstate ${disqualifyTarget.entry.display_name}`}
+            description={disqualifyTarget.disqualify
+              ? "They will be hidden from the public & jury scoreboards, podium, Sigma, and ratings. Their submissions remain stored in the database and you can reinstate them anytime."
+              : "They will be restored to the scoreboard and final results immediately."}
+            confirm={disqualifyTarget.disqualify ? "Remove from scoreboard" : "Reinstate"}
+            danger={disqualifyTarget.disqualify}
+            onClose={() => setDisqualifyTarget(null)}
+            onSubmit={async (reason) => {
+              await post(`/api/manage/runs/${r.id}/entries/${disqualifyTarget.entry.id}/disqualify`, {
+                disqualified: disqualifyTarget.disqualify,
+                reason,
+              });
+              setDisqualifyTarget(null);
+              entries.reload();
+              onChanged();
+            }}
+          />
         )}
         {control && (
           <ReasonDialog title={control === "extend" ? `Extend contest by ${extendMinutes} min` : (CONTROL_TEXT[control]?.title ?? control)} confirm={control === "extend" ? `Add ${extendMinutes} min` : CONTROL_TEXT[control]?.title}

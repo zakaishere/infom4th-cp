@@ -739,4 +739,40 @@ class ContestLifecycleTest {
                 ()->contests.edit(owner.actor,contest,Map.of("durationSeconds",3600)));
         assertEquals(409,startedDuration.getStatusCode().value());
     }
+
+    @Test void organizerCanDisqualifyAndReinstateScoreboardEntries() throws Exception {
+        User owner=user(true),honest=user(false),cheater=user(false);
+        UUID contest=contest(owner,0);
+        UUID run=contests.schedule(owner.actor,contest,Instant.now().plusSeconds(3600),"PUBLIC");
+        control(owner,run,"start-now");
+        contests.register(honest.actor,contest,null);
+        contests.register(cheater.actor,contest,null);
+        UUID honestEntry=db.jdbc.queryForObject("SELECT id FROM run_entries WHERE run_id=? AND user_id=?",UUID.class,run,honest.actor.id());
+        UUID cheaterEntry=db.jdbc.queryForObject("SELECT id FROM run_entries WHERE run_id=? AND user_id=?",UUID.class,run,cheater.actor.id());
+
+        var before=(List<?>)((Map<?,?>)standings.get(owner.actor,run,true)).get("standings");
+        assertEquals(2,before.size());
+
+        contests.setEntryDisqualified(owner.actor,run,cheaterEntry,true,"Staff cheated");
+        var afterDq=(List<?>)((Map<?,?>)standings.get(owner.actor,run,true)).get("standings");
+        assertEquals(1,afterDq.size());
+        var afterDqPublic=(List<?>)((Map<?,?>)standings.get(honest.actor,run,false)).get("standings");
+        assertEquals(1,afterDqPublic.size());
+
+        var entries=contests.listRunEntries(owner.actor,run);
+        assertEquals(2,entries.size());
+        var dqRow=entries.stream().filter(e->cheaterEntry.equals(e.get("id"))).findFirst().orElseThrow();
+        assertNotNull(dqRow.get("disqualified_at"));
+        assertEquals("Staff cheated",dqRow.get("disqualification_reason"));
+
+        // Non-organizers cannot disqualify entries.
+        var forbidden=assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->contests.setEntryDisqualified(honest.actor,run,honestEntry,true,"Nope"));
+        assertEquals(403,forbidden.getStatusCode().value());
+
+        // Reinstating restores the entry to the scoreboard immediately.
+        contests.setEntryDisqualified(owner.actor,run,cheaterEntry,false,"Mistake");
+        var afterReinstate=(List<?>)((Map<?,?>)standings.get(owner.actor,run,true)).get("standings");
+        assertEquals(2,afterReinstate.size());
+    }
 }
