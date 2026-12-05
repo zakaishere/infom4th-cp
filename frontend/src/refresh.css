@@ -16,7 +16,7 @@ body {
 }
 
 /* Top bar: always the dark brand bar */
-.topbar { background: #072b3b; color: #f4f4f0; border-bottom: 2px solid var(--primary); backdrop-filter: none; min-height: 58px; }
+.topbar { background: #072b3b; color: #f4f4f0; border-bottom: 2px solid var(--primary); backdrop-filter: none; min-height: 52px; }
 .topbar .brand, .topbar .nav a { color: #f4f4f0; }
 .topbar .nav { gap: 0.25rem; }
 .topbar .nav a { padding: 0.4rem 0.8rem; opacity: 0.8; }
